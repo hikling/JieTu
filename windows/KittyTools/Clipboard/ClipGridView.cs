@@ -288,7 +288,7 @@ internal sealed partial class ClipGridView : Grid
         return card;
     }
 
-    private sealed class BentoCard : Grid
+    private sealed partial class BentoCard : Grid
     {
         private readonly Border _cardBorder;
         private readonly Border _ring;

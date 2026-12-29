@@ -13,7 +13,7 @@ using Windows.UI;
 
 namespace KittyTools;
 
-internal sealed class ClipSplitPreview : Grid
+internal sealed partial class ClipSplitPreview : Grid
 {
     private readonly Border _headerBorder;
     private readonly Border _typeBadge;
