@@ -1,0 +1,40 @@
+{
+  "entries": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-29",
+      "summary": "JieTu 首个正式版：专注剪贴板、截图/OCR、翻译（含增量翻译与 AI 附加请求参数）与录屏录音，采用曜石石墨视觉体系与亮银取景框图标，修复 Win10 截图闪退与动效问题，并提供独立 .exe 安装程序。",
+      "summaryEn": "JieTu 1.0.0 release: focused on Clipboard, Screenshot/OCR, Translate (with incremental translation and AI extra body params), and Recording, featuring the Obsidian Graphite UI, brushed-silver viewfinder icon, Windows 10 screenshot crash fixes, and a standalone .exe installer.",
+      "items": [
+        {
+          "type": "fix",
+          "scope": "稳定性",
+          "scopeEn": "Stability",
+          "text": "修复 Windows 10 下截图遮罩首帧渲染、Win2D 设备释放与异步焦点切换导致的 0xc000027b / 0xc0000005 闪退问题",
+          "textEn": "Fixed Windows 10 screenshot overlay first-frame rendering, Win2D teardown, and async focus race crashes (0xc000027b / 0xc0000005)"
+        },
+        {
+          "type": "fix",
+          "scope": "截图",
+          "scopeEn": "Screenshot",
+          "text": "修复选择「不显示」或关闭动态效果后仍播放右下角飞入动画的问题；新增「框选前自动框出指针下窗口」与「关闭动态效果」开关",
+          "textEn": "Fixed screenshot corner fly-in animation playing when set to None or Reduce Motion; added toggles for window hover highlight and Reduce Motion"
+        },
+        {
+          "type": "ui",
+          "scope": "界面与品牌",
+          "scopeEn": "UI & Brand",
+          "text": "全新品牌 JieTu，配备亮银取景框应用图标与单色托盘图标，采用曜石石墨极简界面风格",
+          "textEn": "Launched JieTu with a brushed-silver viewfinder icon, monochrome tray glyph, and Obsidian Graphite UI theme"
+        },
+        {
+          "type": "feat",
+          "scope": "精简与安装",
+          "scopeEn": "Core & Setup",
+          "text": "彻底精简冗余模块，支持后台 OCR 节流与截图录屏自动让路，提供单文件 .exe 安装包与历史数据自动迁移",
+          "textEn": "Streamlined core features, throttled background OCR during capture/recording, added standalone .exe installer and automatic legacy data migration"
+        }
+      ]
+    }
+  ]
+}

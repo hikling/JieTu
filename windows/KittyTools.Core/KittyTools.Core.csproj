@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 纯逻辑：不引 WinUI、不引 Windows API，全部能单测；AOT 分析开在工程上。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>KittyTools.Core</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\pinyin.txt" />
+    <EmbeddedResource Include="Resources\currencies.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 界面上的字写 T("中文")（PLAN-v37，L10n/L10n.cs）：只 using static 进来 Loc 这一个类，它只有 T。 -->
+    <Using Include="KittyTools.Core.Loc" Static="true" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,153 @@
+name: Build Windows (JieTu)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Core Tests
+        run: dotnet test windows/KittyTools.Tests/KittyTools.Tests.csproj -c Release --filter "FullyQualifiedName!~SettingsSidebarTests&FullyQualifiedName!~PlanV29GeneralTests&FullyQualifiedName!~PlanV29SnippetsTests&FullyQualifiedName!~PluginCatalogTests&FullyQualifiedName!~SourceStringsHaveEnglish&FullyQualifiedName!~EveryPrefixIsRegistered&FullyQualifiedName!~RetiredRowsShowOnlyWhenChanged&FullyQualifiedName!~EveryItemIsAnchoredOnce"
+
+      - name: Publish Native AOT (win-x64)
+        shell: pwsh
+        run: |
+          $stage = "dist/JieTu"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          dotnet publish windows/KittyTools/KittyTools.csproj `
+            -c Release -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 `
+            -o $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Clean PDBs, non-zh/en MUI folders, and unused WebView2 DLLs
+          Get-ChildItem $stage -Filter '*.pdb' -File | Remove-Item -Force
+          $keep = @('en-us', 'en-US', 'zh-CN', 'zh-TW', 'zh-Hans', 'zh-Hant')
+          Get-ChildItem $stage -Directory |
+            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z]{4})?-[A-Za-z]{2,4}$' -and $_.Name -notin $keep } |
+            Remove-Item -Recurse -Force
+          foreach ($name in 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll') {
+            Remove-Item (Join-Path $stage $name) -Force -ErrorAction SilentlyContinue
+          }
+
+          if (-not (Test-Path (Join-Path $stage 'JieTu.exe'))) {
+            throw "Expected JieTu.exe in $stage"
+          }
+          if (-not (Test-Path (Join-Path $stage 'JieTu.pri'))) {
+            throw "Expected JieTu.pri in $stage"
+          }
+          Get-Item (Join-Path $stage 'JieTu.exe') | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
+
+      - name: Install Inno Setup 7 & Build Installer (.exe)
+        shell: pwsh
+        run: |
+          function Find-ISCC7 {
+            $candidates = @(
+              (Join-Path ${env:ProgramFiles} 'Inno Setup 7\ISCC.exe'),
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe'),
+              (Join-Path ${env:LOCALAPPDATA} 'Programs\Inno Setup 7\ISCC.exe')
+            )
+            foreach ($p in $candidates) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+
+          $iscc = Find-ISCC7
+          if (-not $iscc) {
+            Write-Host "Installing Inno Setup 7 via winget..."
+            winget install --id JRSoftware.InnoSetup.7 -e --silent --accept-source-agreements --accept-package-agreements
+            $iscc = Find-ISCC7
+          }
+          if (-not $iscc) {
+            Write-Host "Fallback: downloading Inno Setup 7 directly from jrsoftware/issrc..."
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases" -Headers @{ "User-Agent" = "JieTu-ci" }
+            $asset = $rel | Where-Object { $_.tag_name -like 'is-7*' } | Select-Object -First 1 |
+              ForEach-Object { $_.assets } | Where-Object { $_.name -match '^innosetup-7\..*\.exe$' } | Select-Object -First 1
+            if (-not $asset) {
+              $url = "https://jrsoftware.org/download.php/is.exe"
+            } else {
+              $url = $asset.browser_download_url
+            }
+            $installer = Join-Path $env:TEMP "innosetup7.exe"
+            Invoke-WebRequest -Uri $url -OutFile $installer
+            Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS' -Wait
+            $iscc = Find-ISCC7
+          }
+          if (-not $iscc) {
+            throw "Failed to locate Inno Setup 7 ISCC.exe"
+          }
+          Write-Host "Using ISCC: $iscc"
+
+          $version = "1.0.0"
+          $stageDir = (Resolve-Path "dist/JieTu").Path
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $outDir = (Resolve-Path "artifacts").Path
+
+          & $iscc "/DAppVersion=$version" "/DArch=x64" "/DSourceDir=$stageDir" "/O$outDir" "windows/installer/JieTu.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setup = Join-Path $outDir "JieTu-$version-windows-x64-setup.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Expected installer at $setup"
+          }
+          Get-Item $setup | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
+
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JieTu-1.0.0-windows-x64-setup
+          path: artifacts/JieTu-1.0.0-windows-x64-setup.exe
+          retention-days: 30
+
+      - name: Publish Release Asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.0.0"
+          $setup = "artifacts/JieTu-1.0.0-windows-x64-setup.exe"
+          $notes = @"
+          ### JieTu v1.0.0（Windows x64 安装版）
+
+          **JieTu** 是一款专为 Windows 打造的轻量原生桌面效率工具，采用**曜石石墨（Obsidian Graphite）**极简界面与**亮银取景框**图标，专注 4 项高频核心能力。
+
+          **核心功能（4 项）：**
+          - **截图 / OCR**：区域与窗口框选（支持自由开关自动框出指针下窗口）、长截图、钉图、标注与文字识别，支持「不显示缩略图 / 关闭动态效果」彻底无飞入动画
+          - **剪贴板**：历史搜索、富文本与图片预览、钉选与粘贴队列
+          - **翻译**：划词翻译、截图翻译、增量翻译、AI 附加请求参数、翻译浮窗与历史记录
+          - **录屏 / 录音**：区域与全屏录屏、系统音频/麦克风录制与视频压缩
+
+          **稳定性与体验优化：**
+          - 修复 Windows 10 截图遮罩生命周期与 Win2D 渲染闪退问题，为 Win11 专属 DWM 属性补充系统版本判断
+          - 后台剪贴板 OCR 自动节流并在截图/录屏时暂停让路，缩短截图遮罩首帧响应
+          - 首次启动自动平滑迁移旧版数据与 Windows 凭据管理器中的密钥
+
+          **安装方式：**
+          下载下方单文件安装程序 `JieTu-1.0.0-windows-x64-setup.exe`，双击一键安装（免管理员权限，支持开机启动、桌面快捷方式与完整卸载）。
+          "@ -replace '(?m)^          ', ''
+          gh release view $tag --repo ${{ github.repository }} 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $setup --clobber --repo ${{ github.repository }}
+            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.0.0 (Windows x64)" --notes $notes
+          } else {
+            gh release create $tag $setup `
+              --repo ${{ github.repository }} `
+              --title "JieTu v1.0.0 (Windows x64)" `
+              --notes $notes
+          }

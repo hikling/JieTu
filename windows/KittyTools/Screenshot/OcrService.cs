@@ -1,0 +1,357 @@
+// 识字：Windows.Media.Ocr。超过 MaxImageDimension 先等比缩小；字太小时放大再认一遍（OcrScale，同 Text Grab）；中日韩文字之间的空格去掉；
+// 按行框切段、段内接行交给 Core 的 OcrText（和 mac 的 OCR.paragraphs / joiningLines 同一套规则）。
+// 引擎按「设置里的第一 / 第二语言」挑：用户语言的识字引擎里只有英文时，中文是识别不出来的，
+// 要按没装组件处理，而不是随便拿一个引擎硬认（第二版 §2 P3）。
+// 识字的几个入口（框选识字、截图工具栏、钉图、截图历史、长图标注）先过 CopyBarcodesAsync：有二维码 / 条码就拷码的内容（REVIEW R105）。
+using KittyTools.Core;
+using KittyTools.Core.Barcodes;
+using KittyTools.Infrastructure;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
+using CoreOcrLine = KittyTools.Core.OcrLine;
+
+namespace KittyTools;
+
+internal static class OcrService
+{
+    public static bool HasEngine => PickEngine() is not null;
+
+    /// <summary>装没装能用的识字组件，装着就记住（截图遮罩每次框选要问，建一个引擎十几毫秒；没装的每次重看，装好了马上认得）。</summary>
+    public static bool Installed => _installed || (_installed = HasEngine);
+    private static bool _installed;
+
+    /// <summary>挑一个能读设置里第一 / 第二语言的引擎；一个都读不了就新建不出来（返回 null）。</summary>
+    public static OcrEngine? PickEngine()
+    {
+        try
+        {
+            var needed = NeededTags();
+            foreach (var language in OcrEngine.AvailableRecognizerLanguages)
+            {
+                if (!needed.Any(tag => Covers(language.LanguageTag, tag)))
+                {
+                    continue;
+                }
+
+                var engine = OcrEngine.TryCreateFromLanguage(language);
+                if (engine is not null)
+                {
+                    return engine;
+                }
+            }
+
+            return OcrEngine.TryCreateFromUserProfileLanguages();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static async Task<(string Text, IReadOnlyList<CoreOcrLine> Lines)> RecognizeAsync(
+        byte[] bgra,
+        int width,
+        int height,
+        bool joined = true,
+        string separator = "\n")
+    {
+        var engine = PickEngine() ?? throw new InvalidOperationException(T("没装可用的识字组件"));
+        var maximum = (int)OcrEngine.MaxImageDimension;
+        var (pixels, scaledWidth, scaledHeight) = Fit(bgra, width, height, maximum);
+        var result = await RecognizeOnceAsync(engine, pixels, scaledWidth, scaledHeight);
+        // 小字放大再认一遍（OcrScale）；放大后什么都没认出来就用第一遍的。框按放大倍数换回来。
+        var scale = 1.0;
+        var factor = OcrScale.Factor(AverageWordHeight(result), scaledWidth, scaledHeight, maximum);
+        if (factor > 1)
+        {
+            var largerWidth = (int)Math.Round(scaledWidth * factor);
+            var largerHeight = (int)Math.Round(scaledHeight * factor);
+            var larger = await Task.Run(() => OcrScale.Resize(pixels, scaledWidth, scaledHeight, largerWidth, largerHeight));
+            var retry = await RecognizeOnceAsync(engine, larger, largerWidth, largerHeight);
+            if (retry.Lines.Count > 0)
+            {
+                result = retry;
+                scale = (double)largerWidth / scaledWidth;
+            }
+        }
+
+        // 判成斜的时框是摆正之后的坐标：绕识字那张图的中心转回去（OcrScale.Unrotate，PLAN-v20 A1）。
+        var angle = result.TextAngle ?? 0;
+        var centerX = scaledWidth * scale / 2;
+        var centerY = scaledHeight * scale / 2;
+        RectD Straight(RectD box) => OcrScale.Unrotate(box, angle, centerX, centerY);
+        var lines = new List<CoreOcrLine>();
+        foreach (var line in result.Lines)
+        {
+            // 词拼回一行：被拆开的短词合回去（PLAN-v26 O1）
+            var lineText = line.Words.Count > 0
+                ? OcrText.JoinWords(line.Words.Select(word => (word.Text, word.BoundingRect.X, word.BoundingRect.X + word.BoundingRect.Width, word.BoundingRect.Height)).ToList())
+                : line.Text;
+            var text = OcrText.RemoveCjkSpaces(lineText.Trim());
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            var box = Straight(Union(line));
+            // 各个词的框（截图翻译认行内代码块、判断被长词挤断的行；PLAN-v16 S1b）
+            var words = line.Words
+                .Select(word => Straight(new RectD(word.BoundingRect.X, word.BoundingRect.Y, word.BoundingRect.Width, word.BoundingRect.Height)))
+                .Zip(line.Words, (box, word) => new KittyTools.Core.OcrWord(word.Text, RectD.FromLtrb(
+                    box.X / scale, box.Y / scale, box.Right / scale, box.Bottom / scale)))
+                .ToList();
+            lines.Add(new CoreOcrLine(text, RectD.FromLtrb(box.X / scale, box.Y / scale, box.Right / scale, box.Bottom / scale), words));
+        }
+
+        return (OcrText.Text(lines, joined, separator), lines);
+    }
+
+    /// <summary>
+    /// 识字前先认码（REVIEW R105，同 mac 识字的「二维码优先」）：图里有二维码 / 条码，就把内容（几个码一行一个）拷进剪贴板、
+    /// 记进剪贴板历史、提示「已复制二维码」，返回 true，不再识字；没有码返回 false，调用方照旧识字。
+    /// 认码不用识字组件，所以放在「没装识字组件」的检查之前。在后台线程认，最多 1.5 秒（BarcodeReader 自己卡）。
+    /// </summary>
+    public static async Task<bool> CopyBarcodesAsync(byte[] bgra, int width, int height)
+    {
+        IReadOnlyList<string> codes;
+        try
+        {
+            codes = await Task.Run(() => BarcodeReader.Read(bgra, width, height));
+        }
+        catch (Exception ex)
+        {
+            // 认码出错不挡识字：当没码
+            Log.Error("ocr.barcode-failed", ex);
+            return false;
+        }
+
+        // 码里可以有 U+0000：剪贴板的文字在 NUL 处就断了，历史里却是全文；先去掉，两边一样（REVIEW R105 审查第 5 条）
+        var text = string.Join("\n", codes).Replace("\0", string.Empty, StringComparison.Ordinal);
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        if (ClipboardWriter.WriteText(text))
+        {
+            ClipboardService.Instance?.MarkOwnWrite();
+            ClipboardService.Instance?.Store.RecordOwnText(text);
+        }
+
+        Log.Info($"ocr.codes-copied count={codes.Count} chars={text.Length}");
+        NoticeHost.Show(T("已复制二维码"), Excerpt(text.Replace('\n', ' ').Trim(), 30), NoticeTone.Normal);
+        return true;
+    }
+
+    /// <summary>前 length 个字加「…」；切点正好在一个 emoji（代理对）中间时少取一个，不留半个字符。</summary>
+    internal static string Excerpt(string text, int length)
+    {
+        if (text.Length <= length)
+        {
+            return text;
+        }
+
+        var cut = char.IsLowSurrogate(text[length]) ? length - 1 : length;
+        return text[..cut] + "…";
+    }
+
+    /// <summary>
+    /// 长图识字（长图标注的「识字并拷贝」，REVIEW G5）：比引擎上限高的按空白行切段分开认、文字首尾接上；不高的同 RecognizeAsync。
+    /// </summary>
+    public static async Task<string> RecognizeTallAsync(byte[] bgra, int width, int height, bool joined)
+    {
+        var maximum = (int)OcrEngine.MaxImageDimension;
+        if (height <= maximum)
+        {
+            return (await RecognizeAsync(bgra, width, height, joined)).Text;
+        }
+
+        var stride = width * 4;
+        bool IsBlank(int row)
+        {
+            var start = row * stride;
+            for (var offset = 4; offset < stride; offset += 4)
+            {
+                if (bgra[start + offset] != bgra[start] || bgra[start + offset + 1] != bgra[start + 1] || bgra[start + offset + 2] != bgra[start + 2])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        var parts = new List<string>();
+        foreach (var (top, rows) in OcrScale.Bands(height, maximum, 400, IsBlank))
+        {
+            var slice = new byte[rows * stride];
+            System.Buffer.BlockCopy(bgra, top * stride, slice, 0, slice.Length);
+            var (text, _) = await RecognizeAsync(slice, width, rows, joined);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                parts.Add(text.Trim());
+            }
+        }
+
+        return string.Join("\n", parts);
+    }
+
+    private static async Task<OcrResult> RecognizeOnceAsync(OcrEngine engine, byte[] pixels, int width, int height)
+    {
+        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(
+            BufferFrom(pixels), BitmapPixelFormat.Bgra8, width, height, BitmapAlphaMode.Premultiplied);
+        return await engine.RecognizeAsync(bitmap);
+    }
+
+    /// <summary>
+    /// 一串中日韩文字里第 index 个字属于哪个词（双击选词，TextPicker.Press 的 segment）：识字一个字给一个框，断词用系统的
+    /// WordsSegmenter；断不了就只认那一个字。
+    /// </summary>
+    public static (int Start, int Length) WordAt(string text, int index)
+    {
+        try
+        {
+            var token = new Windows.Data.Text.WordsSegmenter("zh-Hans").GetTokenAt(text, (uint)index).SourceTextSegment;
+            return ((int)token.StartPosition, (int)token.Length);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"ocr.segment-failed {ex.GetType().Name}");
+            return (index, 1);
+        }
+    }
+
+    /// <summary>认出来的字的平均高度（像素）；一个都没有时 0。中日韩文字一个字就是一个 word。</summary>
+    private static double AverageWordHeight(OcrResult result)
+    {
+        double total = 0;
+        var count = 0;
+        foreach (var line in result.Lines)
+        {
+            foreach (var word in line.Words)
+            {
+                total += word.BoundingRect.Height;
+                count++;
+            }
+        }
+
+        return count == 0 ? 0 : total / count;
+    }
+
+    private static IReadOnlyList<string> NeededTags()
+    {
+        var settings = SettingsService.Current;
+        var tags = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(settings.TranslateFirstLanguage))
+        {
+            tags.Add(settings.TranslateFirstLanguage!);
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.TranslateSecondLanguage))
+        {
+            tags.Add(settings.TranslateSecondLanguage!);
+        }
+
+        return tags.Count > 0 ? tags : new[] { "zh-Hans", "en" };
+    }
+
+    /// <summary>引擎的语言能不能读我们需要的语言（中文还要看简繁：tag 里没写 script 就当都行）。</summary>
+    internal static bool Covers(string engineTag, string neededTag)
+    {
+        if (string.Equals(engineTag, neededTag, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var engineBase = Base(engineTag);
+        if (!string.Equals(engineBase, Base(neededTag), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.Equals(engineBase, "zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var engineScript = Script(engineTag);
+        var neededScript = Script(neededTag);
+        return engineScript is null || neededScript is null ||
+               string.Equals(engineScript, neededScript, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Base(string tag)
+    {
+        var dash = tag.IndexOf('-');
+        return dash < 0 ? tag : tag[..dash];
+    }
+
+    private static string? Script(string tag)
+    {
+        foreach (var part in tag.Split('-'))
+        {
+            if (part.Equals("Hans", StringComparison.OrdinalIgnoreCase) ||
+                part.Equals("Hant", StringComparison.OrdinalIgnoreCase))
+            {
+                return part;
+            }
+        }
+
+        return null;
+    }
+
+    private static RectD Union(Windows.Media.Ocr.OcrLine line)
+    {
+        double left = double.MaxValue, top = double.MaxValue, right = 0, bottom = 0;
+        var any = false;
+        foreach (var word in line.Words)
+        {
+            any = true;
+            var rect = word.BoundingRect;
+            left = Math.Min(left, rect.X);
+            top = Math.Min(top, rect.Y);
+            right = Math.Max(right, rect.Right);
+            bottom = Math.Max(bottom, rect.Bottom);
+        }
+
+        return any ? RectD.FromLtrb(left, top, right, bottom) : default;
+    }
+
+    private static (byte[] Pixels, int Width, int Height) Fit(byte[] bgra, int width, int height, int maximum)
+    {
+        if (width <= maximum && height <= maximum)
+        {
+            return (bgra, width, height);
+        }
+
+        var scale = Math.Min((double)maximum / width, (double)maximum / height);
+        var targetWidth = Math.Max(1, (int)(width * scale));
+        var targetHeight = Math.Max(1, (int)(height * scale));
+        var pixels = new byte[targetWidth * targetHeight * 4];
+        for (var y = 0; y < targetHeight; y++)
+        {
+            var sourceY = Math.Min(height - 1, y * height / targetHeight);
+            for (var x = 0; x < targetWidth; x++)
+            {
+                var sourceX = Math.Min(width - 1, x * width / targetWidth);
+                var source = (sourceY * width + sourceX) * 4;
+                var destination = (y * targetWidth + x) * 4;
+                pixels[destination] = bgra[source];
+                pixels[destination + 1] = bgra[source + 1];
+                pixels[destination + 2] = bgra[source + 2];
+                pixels[destination + 3] = bgra[source + 3];
+            }
+        }
+
+        return (pixels, targetWidth, targetHeight);
+    }
+
+    private static IBuffer BufferFrom(byte[] bytes)
+    {
+        var writer = new DataWriter();
+        writer.WriteBytes(bytes);
+        return writer.DetachBuffer();
+    }
+}

@@ -1,0 +1,25 @@
+<Application
+    x:Class="KittyTools.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!-- PLAN-v7 §2.1：刻度与颜色。 -->
+                <ResourceDictionary Source="ms-appx:///Shell/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- REVIEW R10：导航项和菜单项不再画系统键盘焦点框（用鼠标打开时也看不到那圈框）。 -->
+            <Style TargetType="NavigationViewItem">
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="MenuFlyoutItem">
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="ToggleMenuFlyoutItem">
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

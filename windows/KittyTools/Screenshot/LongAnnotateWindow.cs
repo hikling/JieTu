@@ -1,0 +1,1239 @@
+// 标注一张现成的图（PLAN-v9 S12，PLAN-v50 照 mac AnnotateOverlay.swift / ScrollCanvas.swift 改成一整块屏）：整块屏压暗，图按宽适配（最大 1:1）
+// 摆在正中的框里、长的在框里滚，下面两段工具栏和样式托盘，和截图遮罩同一套钮、同一种颜色。长截图拼完按「标注」、截图历史「改标注」都开它。
+// 这个文件管窗口、栏、菜单、缩放、键盘、出图和自检；画、鼠标、裁剪框、打字、样式、一键打码在 LongAnnotateWindow.Canvas.cs。
+// 画面是 Win2D 的 CanvasVirtualControl，只画看得见的那几块；长图切成 4096 行一条的位图（上限 30000 行，整张一张纹理会撞
+// 16384 的上限，PLAN-v8 H7），出图也一条条画、再拼起来编 PNG。标注的模型、画法、命中和手柄全用截图遮罩那一套
+// （Annotation / AnnotationRenderer / AnnotationDocument），坐标是图的像素，所以缩放不影响画好的标注。
+// 键：截图时的那一份（工具、拷贝、存储、另存为、识字、撤销、重做、裁剪，设置里改过的照改过的认）；Ctrl+0 适合宽度、Ctrl+1 实际大小、
+// Ctrl+= / Ctrl+- 和 Ctrl+滚轮缩放（画面中间那一点不动）、按住空格拖动平移、Ctrl+D 复制一份、方向键挪选中的（Shift 10 倍）、Delete 删、Enter 拷贝；
+// Esc 一层层退：吸管 → 工具 → 选中 → 关，改过的要 2 秒内再按一次（提示音 + 读屏）。期间点了图、改了东西、按了别的键都要重新按两下。
+// 裁剪只是记着一个框：随时能再拉开、Esc 退回，出图和回写历史时才裁（mac X17）。
+// 出图时一键打码还在识字就等它做完（号码不跟着图出去）；拷贝、存储按设置存成 JPG / 按 100% 存，缩放用截图时那块屏的（PLAN-v29 S5）；
+// 回写截图历史的那一条：原图不动，标注和成品换新的；打过码、裁过的原图也换掉。
+// 和 mac 不一样的（PLAN-v50 §2）：很长的图按宽适配（mac 按高缩，长截图会缩成 240 宽的一条）；自动打码认整张（mac 只认看得见的那段）；
+// 没选中时方向键滚动。
+// ponytail: 条带位图看过的都留着（最多和长图一样大，约 170 MB 显存）。
+using KittyTools.Core;
+using KittyTools.Infrastructure;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.Graphics.DirectX;
+using Windows.System;
+using Windows.Win32;
+
+namespace KittyTools;
+
+internal sealed partial class LongAnnotateWindow
+{
+    private const int BandRows = 4096;
+
+    /// <summary>改过的要在这么久（毫秒）里再按一次 Esc 才关。</summary>
+    private const int EscapeAgainMs = 2000;
+
+    private static LongAnnotateWindow? _instance;
+
+    /// <summary>长图标注窗口开着（晾衣绳这时不出来，mac isCovered 算上标注遮罩；块 4 复查 A18）。</summary>
+    internal static bool IsOpen => _instance is not null;
+
+    private readonly Window _window;
+    private readonly IntPtr _hwnd;
+    private bool _closed;
+
+    private readonly byte[] _bgra;
+    private readonly int _width;
+    private readonly int _height;
+
+    /// <summary>截图那块屏的缩放：标注的粗细、字号按它换成像素，出图的 DPI 也用它。</summary>
+    private readonly double _scale;
+
+    /// <summary>原图编好的 PNG（没画标注、没裁时出图直接用）；截图历史里那一条（没记历史时 null）。</summary>
+    private readonly byte[]? _png;
+    private readonly string? _historyId;
+    private readonly FrozenScreen _source;
+
+    /// <summary>打开时的标注：和它一样就是没改过。</summary>
+    private readonly List<Annotation> _opened;
+
+    /// <summary>图的框和这块屏的大小（DIP）；窗口那块屏的缩放（和 _scale 不一定一样）。</summary>
+    private readonly RectD _box;
+    private readonly double _screenWidth;
+    private readonly double _screenHeight;
+    private readonly double _display;
+
+    private readonly Canvas _root;
+    private readonly ScrollViewer _scroller;
+    private readonly CursorHost _page;
+    private CanvasVirtualControl? _view;
+    private readonly Canvas _editorLayer;
+
+    /// <summary>底下那一帧屏幕（打开前冻的，画在暗底里；第一次画成位图后放掉字节）。</summary>
+    private CanvasControl? _backdrop;
+    private readonly (int Width, int Height) _backdropSize;
+    private byte[]? _backdropBgra;
+    private CanvasBitmap? _backdropBitmap;
+
+    private readonly StackPanel _bar;
+    private readonly Border _leftBar;
+    private readonly Border _rightBar;
+    private readonly Border _toolChip;
+    private AnnotationKind? _chipTool;
+    private readonly Dictionary<AnnotationKind, Button> _toolButtons = new();
+    private readonly Button _undoButton;
+    private readonly Button _redoButton;
+    private readonly Button _cropButton;
+    private readonly Button _saveCaret;
+    private readonly StackPanel _savePair;
+    private readonly StyleTray _tray;
+    private RectD _trayFrame;
+    private HudMenu? _menu;
+
+    /// <summary>缩放（1 = 截图时的大小）；null = 按宽适配。</summary>
+    private double? _zoom;
+    private long _escapeArmedAt;
+
+    /// <summary>正在出图、识字：键盘鼠标都不接。</summary>
+    private bool _busy;
+
+    private LongAnnotateWindow(
+        byte[] bgra, int width, int height, double scale, IEnumerable<Annotation> annotations, string? historyId, byte[]? png,
+        bool fromHistory)
+    {
+        MemoryProbe.Watch(this);
+        _bgra = bgra;
+        _width = width;
+        _height = height;
+        _scale = scale <= 0 ? 1 : scale;
+        _historyId = historyId;
+        _uploads = !fromHistory;
+        _png = png;
+        _source = new FrozenScreen { Index = 0, Bounds = new PixelBounds(0, 0, width, height), Scale = _scale, Bgra = bgra };
+        _document.Load(annotations);
+        _opened = _document.Items.ToList();
+
+        // 鼠标所在的那块屏整块盖住；图的框让开任务栏
+        PInvoke.GetCursorPos(out var cursor);
+        var display = Displays.AtPoint(cursor.X, cursor.Y);
+        var bounds = Displays.MonitorBoundsAt(cursor.X, cursor.Y);
+        _display = Math.Max(1, display.Scale);
+        _screenWidth = bounds.Width / _display;
+        _screenHeight = bounds.Height / _display;
+        _box = SelectionChrome.ImageBox(
+            width / _scale, height / _scale,
+            new RectD(
+                (display.Work.Left - bounds.Left) / _display, (display.Work.Top - bounds.Top) / _display,
+                display.Work.Width / _display, display.Work.Height / _display));
+
+        _window = new Window { Title = T("{0} 标注", Paths.ProductName) };
+        var presenter = OverlappedPresenter.Create();
+        presenter.SetBorderAndTitleBar(false, false);
+        presenter.IsAlwaysOnTop = true;
+        presenter.IsResizable = false;
+        presenter.IsMaximizable = false;
+        presenter.IsMinimizable = false;
+        _window.AppWindow.SetPresenter(presenter);
+        // 不留系统画的那圈 3 像素浅色框（同状态屏、截图遮罩，issue #38）
+        _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_window);
+        Frameless.Apply(_hwnd);
+
+        _view = new CanvasVirtualControl();
+        _view.RegionsInvalidated += OnRegions;
+        _view.PointerPressed += OnPressed;
+        _view.PointerMoved += OnMoved;
+        _view.PointerReleased += OnDragEnded;
+        _view.PointerCaptureLost += OnDragEnded;
+        _view.PointerWheelChanged += OnWheel;
+        _editorLayer = new Canvas();
+        _page = new CursorHost { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        _page.Children.Add(_view);
+        _page.Children.Add(_editorLayer);
+        _scroller = new ScrollViewer
+        {
+            Content = _page,
+            Width = _box.Width,
+            Height = _box.Height,
+            IsTabStop = true,
+            UseSystemFocusVisuals = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            ZoomMode = ZoomMode.Disabled,
+        };
+        Canvas.SetLeft(_scroller, _box.X);
+        Canvas.SetTop(_scroller, _box.Y);
+        _scroller.Loaded += (_, _) => _scroller.Focus(FocusState.Programmatic);
+        AutomationProperties.SetHelpText(_scroller, T("数字键 1 到 0 选标注工具，Delete 删除选中的，Ctrl+Z 撤销，Enter 拷贝"));
+
+        // 左段：十个工具（下面一块滑动的强调色底）｜ 撤销、重做
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var kind in AnnotationKinds.All)
+        {
+            var button = Tool(
+                SelectionOverlayWindow.ToolGlyph(kind), T(AnnotationKinds.Title(kind)), ShotKeys.IdFor(kind), () => SelectTool(kind));
+            _toolButtons[kind] = button;
+            tools.Children.Add(button);
+        }
+
+        _toolChip = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Theme.Shot.Accent),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        var toolLayer = new Grid();
+        toolLayer.Children.Add(_toolChip);
+        toolLayer.Children.Add(tools);
+        _undoButton = Tool(Glyphs.Undo, T("撤销"), "undo", () => Step(redo: false));
+        _redoButton = Tool(Glyphs.Redo, T("重做"), "redo", () => Step(redo: true));
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        marks.Children.Add(toolLayer);
+        marks.Children.Add(SelectionOverlayWindow.Separator());
+        marks.Children.Add(_undoButton);
+        marks.Children.Add(_redoButton);
+
+        // 右段：裁剪、识字 ｜ 存储 ▾ ｜（从历史打开的多一颗「完成」）✕ ✓
+        _cropButton = Tool(Glyphs.Crop, T("裁剪"), "crop", ToggleCropping);
+        _saveCaret = SelectionOverlayWindow.ToolbarButton(
+            Glyphs.ChevronDown, SelectionOverlayWindow.ShotTip(T("更多存储选项"), "saveAs"), T("更多存储选项"));
+        _savePair = SelectionOverlayWindow.CaretPair(
+            Tool(Glyphs.Save, T("存储"), "save", () => Save(saveAs: false)), _saveCaret, _ => ShowSaveMenu());
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        actions.Children.Add(_cropButton);
+        actions.Children.Add(Tool(Glyphs.Ocr, T("识字并拷贝"), "recognize", () => _ = RecognizeAsync()));
+        actions.Children.Add(SelectionOverlayWindow.Separator());
+        actions.Children.Add(_savePair);
+        actions.Children.Add(SelectionOverlayWindow.Separator());
+        if (fromHistory && historyId is not null)
+        {
+            actions.Children.Add(Clicked(
+                SelectionOverlayWindow.ToolbarButton(Glyphs.SaveToHistory, T("完成：标注存回截图历史，不出图"), T("完成")), FinishToHistory));
+        }
+
+        actions.Children.Add(Clicked(SelectionOverlayWindow.ToolbarButton(Glyphs.Close, T("取消（Esc）"), T("取消")), Dismiss));
+        var check = new FontIcon
+        {
+            Glyph = Glyphs.Check,
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            Foreground = new SolidColorBrush(SelectionOverlayWindow.OnShotAccent),
+        };
+        var copy = Clicked(SelectionOverlayWindow.AccentCircleButton(check, T("拷贝（Enter）"), T("拷贝")), Copy);
+        copy.Margin = new Thickness(2, 0, 0, 0);
+        Motion.PressScale(copy, 0.90f, MotionCurves.FadeInSeconds);
+        actions.Children.Add(copy);
+
+        _leftBar = SelectionOverlayWindow.Capsule(marks);
+        _rightBar = SelectionOverlayWindow.Capsule(actions, right: 5.5);
+        _bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, RequestedTheme = ElementTheme.Dark };
+        _bar.Children.Add(_leftBar);
+        _bar.Children.Add(_rightBar);
+        _bar.SizeChanged += (_, _) =>
+        {
+            PlaceBar();
+            UpdateTray();
+        };
+        Canvas.SetZIndex(_bar, 10);
+        _tray = new StyleTray(new StyleTray.Actions(Restyle, StepStyle, ShowFontMenu, Renumber, AutoRedact, BeginPicking));
+        Motion.FadeOnCollapse(_tray, 0.10);
+        Canvas.SetZIndex(_tray, 11);
+
+        _root = new Canvas { RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Colors.Transparent) };
+        _root.Children.Add(_scroller);
+        _root.Children.Add(_bar);
+        _root.Children.Add(_tray);
+        _root.PreviewKeyDown += OnPreviewKeyDown;
+        _root.KeyDown += OnKeyDown;
+        _root.KeyUp += OnKeyUp;
+        _root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRootPressed), handledEventsToo: true);
+
+        // 暗底：打开前冻下来的整块屏（不用透明窗口：用户机器上是白的）。冻不下来就只剩 shell 的深灰
+        _backdropBgra = ScreenCapture.CaptureRegion(new PixelBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+        _backdropSize = (bounds.Width, bounds.Height);
+        _backdrop = new CanvasControl { IsHitTestVisible = false };
+        _backdrop.Draw += OnBackdropDraw;
+        AutomationProperties.SetAccessibilityView(_backdrop, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        var shell = new Grid
+        {
+            RequestedTheme = ElementTheme.Dark,
+            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 24, 24, 24)),
+        };
+        shell.Children.Add(_backdrop);
+        shell.Children.Add(_root);
+        _window.Content = shell;
+        WindowRelease.OnClosed(_window, Release);
+        // Alt+F4 和 Esc 一样：有改动要再来一次才放弃，正在出图、存盘时不关
+        _window.AppWindow.Closing += (_, args) =>
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            args.Cancel = true;
+            if (!_busy)
+            {
+                _window.DispatcherQueue.TryEnqueue(Dismiss);
+            }
+        };
+        WindowRelease.OnActivated(_window, state =>
+        {
+            // 按着空格切走，松手的那一下收不到
+            if (state == WindowActivationState.Deactivated && _spaceDown)
+            {
+                _spaceDown = false;
+                UpdateCursor();
+            }
+        });
+
+        // 摆两次：从缩放不同的屏挪过来时，第一次会被系统按那块屏的缩放改掉大小
+        var place = new RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        _window.AppWindow.MoveAndResize(place);
+        SelectionOverlayWindow.DisableRoundCorners(_hwnd);
+        _window.AppWindow.MoveAndResize(place);
+        Fit();
+        PlaceBar();
+        // 栏从靠着图的那条边长出来（mac bar.grow）
+        SelectionOverlayWindow.GrowFrom(_bar, 0.94f, 0.5, below: Canvas.GetTop(_bar) + 20 > _box.Bottom, away: 8, delayMs: 40);
+        Changed();
+    }
+
+    /// <summary>栏上的一颗钮：悬停提示带键；点了先收开着的菜单。</summary>
+    private Button Tool(string glyph, string name, string shotId, Action run)
+        => Clicked(SelectionOverlayWindow.ToolbarButton(glyph, SelectionOverlayWindow.ShotTip(name, shotId), name), run);
+
+    private Button Clicked(Button button, Action run)
+    {
+        button.Click += (_, _) =>
+        {
+            _menu?.Dismiss();
+            run();
+        };
+        return button;
+    }
+
+    /// <summary>
+    /// 开一扇标注。bgra / 宽高是没画标注的原图，annotations 是当初画的（图的像素坐标），historyId 是截图历史里那一条
+    /// （出图时回写；没记历史时 null），png 是原图编好的（没画标注时直接用）。fromHistory：从截图历史打开改标注的（多一颗「完成」，
+    /// PLAN-v29 S8；长截图拼完按「标注」的没有）。
+    /// 已经开着一扇（PLAN-v42 R220，mac 45c3232b E11）：改过的（画过标注、裁过、正打着字）不被顶掉，提到前面、说一声，交回 false；
+    /// 没改过的照旧换掉。原来一律只把开着的那扇提到前面、新的一声不响地不开。打开时出错（已经说过「标注打不开」）交回 null。
+    /// </summary>
+    public static bool? Open(
+        byte[] bgra, int width, int height, double scale, IEnumerable<Annotation> annotations, string? historyId, byte[]? png,
+        bool fromHistory = false)
+    {
+        if (_instance is { } open)
+        {
+            if (open.IsChanged)
+            {
+                open._window.Activate();
+                NoticeHost.Show(T("先完成或放弃正在标的那张"), string.Empty, NoticeTone.Warning);
+                return false;
+            }
+
+            open.Close();
+            _instance = null;
+        }
+
+        try
+        {
+            var opened = new LongAnnotateWindow(bgra, width, height, scale, annotations, historyId, png, fromHistory);
+            _instance = opened;
+            // 先隐身、画上几帧再显形：整块屏的窗口一露面会先白一下
+            WindowReveal.RevealTopmostWhenDrawn(opened._window, opened._hwnd, activate: true, () => opened._closed);
+            Log.Info($"screenshot.long-annotate {width}x{height}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("screenshot.long-annotate-failed", ex);
+            _instance = null;
+            NoticeHost.Show(T("标注打不开"), T("可以先拷贝或钉出来看"), NoticeTone.Warning);
+            return null;
+        }
+
+        return true;
+    }
+
+    /// <summary>改过没有：标注和打开时不一样（画了又撤掉的不算）、正打着字、裁着（E11；Esc 按两下才放弃也是这个口径）。</summary>
+    private bool IsChanged => _textEditor is not null || _crop is not null || !_document.Items.SequenceEqual(_opened);
+
+    /// <summary>开着一扇、而且改过：提到前面，交回 true（截图历史开别的那张之前问它，ScreenshotSession.RefusesEdit）。</summary>
+    internal static bool FrontIfChanged()
+    {
+        if (_instance is not { IsChanged: true } open)
+        {
+            return false;
+        }
+
+        open._window.Activate();
+        return true;
+    }
+
+    /// <summary>截图功能关掉时收起（mac applyFeatures）。</summary>
+    internal static void CloseIfOpen() => _instance?.Close();
+
+    /// <summary>关掉：先藏再关，整块屏的窗口直接关会闪一帧。关过的不再关（另存为先收了窗口）。</summary>
+    private void Close()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        WindowReveal.HideNow(_window);
+        _window.Close();
+    }
+
+    // ---- 摆放、缩放
+
+    /// <summary>栏照截图遮罩的规则贴着图的框，不跟「工具栏位置」走（mac Q7：图在正中，栏也在正中）。</summary>
+    private void PlaceBar()
+    {
+        _bar.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var (x, y, _) = SelectionChrome.Toolbar(_box, _bar.DesiredSize.Width, 40, 40, _screenWidth, _screenHeight);
+        Canvas.SetLeft(_bar, x);
+        Canvas.SetTop(_bar, y);
+        _backdrop?.Invalidate();
+    }
+
+    /// <summary>按现在的缩放排图。</summary>
+    private void Fit()
+    {
+        _unit = (_zoom ?? ZoomSteps.Fit(_width / _scale, _box.Width)) / _scale;
+        if (_zoom is null && _height * _unit > _box.Height && _height * _unit < _box.Height + 1)
+        {
+            // 框的高取整少了不到 1：不为它出竖滚动条
+            _unit = _box.Height / _height;
+        }
+
+        _page.Width = _width * _unit;
+        _page.Height = _height * _unit;
+        if (_view is { } view)
+        {
+            view.Width = _page.Width;
+            view.Height = _page.Height;
+        }
+
+        if (_textEditor is { } editor)
+        {
+            editor.Unit = _unit;
+        }
+
+        _view?.Invalidate();
+        _backdrop?.Invalidate();
+    }
+
+    /// <summary>换缩放（null = 适合宽度），画面中间那一点不动。</summary>
+    private void SetZoom(double? zoom)
+    {
+        var (width, height) = (_scroller.ViewportWidth, _scroller.ViewportHeight);
+        var x = (_scroller.HorizontalOffset + width / 2 - Math.Max(0, (width - _page.Width) / 2)) / _unit;
+        var y = (_scroller.VerticalOffset + height / 2 - Math.Max(0, (height - _page.Height) / 2)) / _unit;
+        _zoom = zoom;
+        Fit();
+        _scroller.UpdateLayout();
+        _scroller.ChangeView(Math.Max(0, x * _unit - width / 2), Math.Max(0, y * _unit - height / 2), null, true);
+        UpdateCursor();
+    }
+
+    private void Zoom(bool up) => SetZoom(ZoomSteps.Next(_unit * _scale, up));
+
+    /// <summary>Ctrl+滚轮：一格 1.25 倍；触控板捏合发的是一串小格，按比例走。</summary>
+    private void OnWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (!SelectionOverlayWindow.IsDown(VirtualKey.Control))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var delta = e.GetCurrentPoint(_view).Properties.MouseWheelDelta;
+        SetZoom(Math.Clamp(_unit * _scale * Math.Pow(1.25, delta / 120.0), ZoomSteps.Smallest, ZoomSteps.Largest));
+    }
+
+    /// <summary>看得见的那块图（_root 的 DIP，对到整像素）：外面那道描边贴着它。</summary>
+    private RectD Shown()
+    {
+        double Snap(double value) => Math.Round(value * _display) / _display;
+        var width = Math.Min(_width * _unit, _box.Width);
+        var height = Math.Min(_height * _unit, _box.Height);
+        return RectD.FromLtrb(
+            Snap(_box.MidX - width / 2), Snap(_box.MidY - height / 2), Snap(_box.MidX + width / 2), Snap(_box.MidY + height / 2));
+    }
+
+    /// <summary>暗底：冻下来的那一帧铺满，压 0.68 黑（增强对比度 0.82，mac HUD.scrim）；图外两道描边，栏、托盘、菜单各垫一块影子。</summary>
+    private void OnBackdropDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        if (_backdropBitmap is null && _backdropBgra is { } bgra)
+        {
+            _backdropBitmap = CanvasBitmap.CreateFromBytes(
+                sender, bgra, _backdropSize.Width, _backdropSize.Height, DirectXPixelFormat.B8G8R8A8UIntNormalized);
+            _backdropBgra = null;
+        }
+
+        var ds = args.DrawingSession;
+        var size = new Windows.Foundation.Rect(0, 0, sender.ActualWidth, sender.ActualHeight);
+        if (_backdropBitmap is { } bitmap)
+        {
+            ds.DrawImage(bitmap, size);
+        }
+
+        ds.FillRectangle(size, Theme.Argb(Theme.IncreaseContrast ? (byte)209 : (byte)173, 0, 0, 0));
+        var shown = Shown();
+        ds.DrawRectangle(
+            SelectionOverlayWindow.ToRect(SelectionOverlayWindow.Grown(shown, 2)), Theme.Argb(71, 0, 0, 0), 1);
+        ds.DrawRectangle(
+            SelectionOverlayWindow.ToRect(SelectionOverlayWindow.Grown(shown, 0.75)), Theme.Shot.Accent, 1.5f);
+        foreach (var half in new[] { _leftBar, _rightBar })
+        {
+            if (half.ActualWidth > 0)
+            {
+                var at = half.TransformToVisual(_root).TransformPoint(default);
+                Shade(new RectD(at.X, at.Y, half.ActualWidth, half.ActualHeight), 16);
+            }
+        }
+
+        if (_tray.Visibility == Visibility.Visible)
+        {
+            Shade(_trayFrame, 10);
+        }
+
+        if (_menu is { } menu)
+        {
+            Shade(menu.Frame, 10);
+        }
+
+        void Shade(RectD rect, double radius) => SelectionOverlayWindow.DrawSoftShadow(ds, rect, radius, 9, 6, 0.35);
+    }
+
+    // ---- 栏、托盘、菜单
+
+    /// <summary>画、删、撤销、换工具、改样式、裁剪之后都走它：栏、托盘、光标、读屏名跟上，重画；Esc 的上膛解除。</summary>
+    private void Changed()
+    {
+        _escapeArmedAt = 0;
+        _undoButton.IsEnabled = _document.CanUndo;
+        _redoButton.IsEnabled = _document.CanRedo && _textEditor is null;
+        SelectionOverlayWindow.Tint(_cropButton, _cropping);
+        foreach (var (kind, button) in _toolButtons)
+        {
+            // 选着的那颗下面是强调色底：悬停不再出底，图标换成强调色上的颜色
+            var on = kind == _tool;
+            SelectionOverlayWindow.SetHovers(button, !on);
+            var ink = new SolidColorBrush(on ? SelectionOverlayWindow.OnShotAccent : Theme.Shot.HudLabel);
+            if (button.Content is FontIcon icon)
+            {
+                icon.Foreground = ink;
+            }
+            else if (button.Content is TextBlock text)
+            {
+                text.Foreground = ink;
+            }
+        }
+
+        MoveChip();
+        UpdateTray();
+        UpdateCursor();
+        var count = _document.Items.Count;
+        AutomationProperties.SetName(
+            _scroller,
+            count > 0 ? T("截图，{0} × {1} 像素，{2} 条标注", _width, _height, count) : T("截图，{0} × {1} 像素", _width, _height));
+        _view?.Invalidate();
+        _backdrop?.Invalidate();
+    }
+
+    /// <summary>当前工具的底块：在工具间滑过去；从无到有在那个工具上从 0.6 倍长出来，收起缩回去淡掉（同截图遮罩）。</summary>
+    private void MoveChip()
+    {
+        if (_chipTool == _tool)
+        {
+            return;
+        }
+
+        var previous = _chipTool;
+        _chipTool = _tool;
+        if (_tool is not { } tool)
+        {
+            Motion.ShrinkOut(_toolChip, 0.6f, () => { }, 0.5, Motion.KeyCap);
+            return;
+        }
+
+        _toolChip.Visibility = Visibility.Visible;
+        var x = Array.IndexOf(AnnotationKinds.All, tool) * 34.0;
+        if (previous is null)
+        {
+            Motion.SlideTo(_toolChip, x, 0, MotionCurve.Instant);
+            Motion.Grow(_toolChip, 0.6f);
+        }
+        else
+        {
+            Motion.SlideTo(_toolChip, x, 0);
+        }
+    }
+
+    /// <summary>样式托盘：在栏外侧（栏在图下面往下叠，别的往上叠），正对着那个工具，夹在屏内 10。</summary>
+    private void UpdateTray()
+    {
+        if (StyleOwner is not { } owner)
+        {
+            _tray.Visibility = Visibility.Collapsed;
+            _backdrop?.Invalidate();
+            return;
+        }
+
+        var wasShown = _tray.Visibility == Visibility.Visible;
+        var (oldFrame, oldWidth) = (_trayFrame, _tray.ActualWidth);
+        var rebuilt = _tray.Update(
+            owner, ShownStyle,
+            _textEditor is null && _document.Selected is { Kind: AnnotationKind.Counter } counter ? counter.Number : null);
+        _tray.Visibility = Visibility.Visible;
+        if (!wasShown)
+        {
+            Motion.Unfade(_tray);
+        }
+
+        var center = SelectionOverlayWindow.FrameOf(_root, _toolButtons[owner]).MidX;
+        var size = _tray.PreferredSize;
+        var top = Canvas.GetTop(_bar);
+        var x = Math.Round(Math.Clamp(center - size.Width / 2, 10, Math.Max(10, _screenWidth - size.Width - 10)));
+        var y = top + 40 > _box.Bottom ? top + 46 : top - 6 - size.Height;
+        Canvas.SetLeft(_tray, x);
+        Canvas.SetTop(_tray, y);
+        _trayFrame = new RectD(x, y, size.Width, size.Height);
+        _backdrop?.Invalidate();
+        if (!wasShown)
+        {
+            SelectionOverlayWindow.GrowFrom(_tray, 0.9f, Math.Clamp((center - x) / size.Width, 0, 1), below: y > top, away: 6, delayMs: 0);
+        }
+        else if (rebuilt)
+        {
+            Motion.SlideFrom(_tray, oldFrame.X - x, oldFrame.Y - y, MotionCurve.Settle);
+            Motion.WidthFrom(_tray, oldWidth, size.Width, MotionCurve.Settle);
+        }
+    }
+
+    /// <summary>亮出一个菜单；同一个正开着就收起（再点一次那颗钮）。</summary>
+    private void ToggleMenu(string label, IReadOnlyList<HudMenu.Entry> entries, RectD anchor, RectD owner)
+    {
+        var again = _menu?.Label == label;
+        _menu?.Dismiss();
+        if (again)
+        {
+            return;
+        }
+
+        _menu = new HudMenu(label, entries, () =>
+        {
+            _menu = null;
+            _backdrop?.Invalidate();
+        })
+        {
+            Owner = owner,
+        };
+        _menu.Show(_root, anchor, _screenWidth, _screenHeight);
+        _backdrop?.Invalidate();
+    }
+
+    /// <summary>「存储 ▾」：存储到「文件夹名」/ 另存为…，键读截图时的键（同框选的那个菜单，REVIEW G5）。</summary>
+    private void ShowSaveMenu() => ToggleMenu(
+        T("存储选项"),
+        new HudMenu.Entry[]
+        {
+            new(ScreenshotOutput.SaveTitle, () => Save(saveAs: false), SelectionOverlayWindow.KeyOf("save")),
+            new(T("另存为…"), () => Save(saveAs: true), SelectionOverlayWindow.KeyOf("saveAs")),
+        },
+        SelectionOverlayWindow.FrameOf(_root, _savePair), SelectionOverlayWindow.FrameOf(_root, _saveCaret));
+
+    /// <summary>点了托盘上的字号数字：常用的几档。</summary>
+    private void ShowFontMenu(FrameworkElement number)
+    {
+        var at = SelectionOverlayWindow.FrameOf(_root, number);
+        ToggleMenu(
+            T("字号"), StyleTray.FontEntries(ShownStyle.FontSize, size => Restyle(style => style with { TextSize = size })), at, at);
+    }
+
+    /// <summary>
+    /// 哪儿按下都先经过这里（已经处理过的也算）：开着菜单，点菜单和开它的那颗钮以外的地方先收菜单；打着字，点图和栏以外的暗底把字收下。
+    /// 按在图上的归 OnPressed。
+    /// </summary>
+    private void OnRootPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var at = e.GetCurrentPoint(_root).Position;
+        var point = new PointD(at.X, at.Y);
+        if (_menu is { } menu)
+        {
+            if (!menu.Frame.Contains(point) && !menu.Owner.Contains(point))
+            {
+                menu.Dismiss();
+            }
+        }
+        else if (_textEditor is not null && !Shown().Contains(point) && !_trayFrame.Contains(point) &&
+                 !SelectionOverlayWindow.FrameOf(_root, _bar).Contains(point))
+        {
+            CommitText();
+        }
+    }
+
+    // ---- 键盘
+
+    /// <summary>先于滚动框看键：菜单开着先收；空格是平移不是翻页；选着标注、裁着的时候方向键不滚动。</summary>
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_menu is { } menu && !HotKeyRules.IsModifierKey((uint)e.Key))
+        {
+            menu.Dismiss();
+            if (e.Key == VirtualKey.Escape)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (_textEditor is not null || _busy)
+        {
+            return;
+        }
+
+        var plain = !SelectionOverlayWindow.IsDown(VirtualKey.Control) && !SelectionOverlayWindow.IsDown(VirtualKey.Menu);
+        switch (e.Key)
+        {
+            case VirtualKey.Shift or VirtualKey.Menu:
+                Retrace();
+                break;
+            case VirtualKey.Space when plain && FocusManager.GetFocusedElement(_root.XamlRoot) is not Button:
+                e.Handled = true;
+                if (!_spaceDown)
+                {
+                    _spaceDown = true;
+                    UpdateCursor();
+                }
+
+                break;
+            case VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down
+                when plain && (_cropping || _document.Selected is not null):
+                e.Handled = true;
+                if (!_cropping)
+                {
+                    Nudge(
+                        e.Key == VirtualKey.Left ? -1 : e.Key == VirtualKey.Right ? 1 : 0,
+                        e.Key == VirtualKey.Up ? -1 : e.Key == VirtualKey.Down ? 1 : 0);
+                }
+
+                break;
+        }
+    }
+
+    private void OnKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Space && _spaceDown)
+        {
+            _spaceDown = false;
+            UpdateCursor();
+        }
+        else if (e.Key is VirtualKey.Shift or VirtualKey.Menu)
+        {
+            Retrace();
+        }
+    }
+
+    /// <summary>拖着标注时按下、松开 Shift / Alt：指针没动也立刻照新的约束算一遍。</summary>
+    private void Retrace()
+    {
+        if (_drag is Drag.Draw or Drag.Move or Drag.Resize)
+        {
+            DragTo(ToImage(_lastViewPoint));
+        }
+    }
+
+    private void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_textEditor is not null || _busy)
+        {
+            return;
+        }
+
+        var control = SelectionOverlayWindow.IsDown(VirtualKey.Control);
+        var shift = SelectionOverlayWindow.IsDown(VirtualKey.Shift);
+        var modifiers = (control ? HotKeyModifiers.Control : 0) |
+                        (SelectionOverlayWindow.IsDown(VirtualKey.Menu) ? HotKeyModifiers.Alt : 0) |
+                        (shift ? HotKeyModifiers.Shift : 0);
+        // 截图时的键（PLAN-v18 S3，和截图框选同一份）
+        var shot = !ShotKeys.IsReserved(new ShotKeyBinding((uint)e.Key, modifiers)) &&
+                   ShotKeys.Matching((uint)e.Key, modifiers, SettingsService.Current.ScreenshotKeys) is { Up: false } matched
+            ? matched.Id
+            : null;
+        if (_cropping && !control && e.Key != VirtualKey.Tab)
+        {
+            // 裁着：Esc 退回，Enter、裁剪的键收下，别的键不做事（带 Ctrl 的缩放、撤销照常）
+            if (e.Key == VirtualKey.Escape)
+            {
+                FinishCropping(apply: false);
+            }
+            else if (e.Key == VirtualKey.Enter || shot == "crop")
+            {
+                FinishCropping(apply: true);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (shot is not null)
+        {
+            switch (shot)
+            {
+                case var id when AnnotationKinds.Parse(id) is { } tool:
+                    SelectTool(tool);
+                    break;
+                case "copy":
+                    Copy();
+                    break;
+                case "save" or "saveAs":
+                    Save(saveAs: shot == "saveAs");
+                    break;
+                case "recognize":
+                    _ = RecognizeAsync();
+                    break;
+                case "undo" or "redo":
+                    Step(redo: shot == "redo");
+                    break;
+                case "crop":
+                    ToggleCropping();
+                    break;
+                default:
+                    return;
+            }
+
+            _escapeArmedAt = 0;
+            e.Handled = true;
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Number0 or VirtualKey.NumberPad0 when control:
+                SetZoom(null);
+                break;
+            case VirtualKey.Number1 or VirtualKey.NumberPad1 when control:
+                SetZoom(1);
+                break;
+            case (VirtualKey)187 or VirtualKey.Add when control: // VK_OEM_PLUS（= / + 那个键）
+                Zoom(up: true);
+                break;
+            case (VirtualKey)189 or VirtualKey.Subtract when control: // VK_OEM_MINUS
+                Zoom(up: false);
+                break;
+            case VirtualKey.Z when control && shift:
+                // 重做的另一个键（固定）
+                Step(redo: true);
+                break;
+            case VirtualKey.D when control:
+                DuplicateSelected();
+                break;
+            case VirtualKey.Escape:
+                Escape();
+                break;
+            case VirtualKey.Enter:
+                Copy();
+                break;
+            case VirtualKey.Delete or VirtualKey.Back:
+                DeleteSelected();
+                break;
+            default:
+                return;
+        }
+
+        // 按了 Esc 以外的键（接住了的）：Esc 的上膛解除（PLAN-v29 S7）
+        if (e.Key != VirtualKey.Escape)
+        {
+            _escapeArmedAt = 0;
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>Esc 一层层退：吸管、工具、选中，再是关。</summary>
+    private void Escape()
+    {
+        if (_picking)
+        {
+            _picking = false;
+            UpdateCursor();
+        }
+        else if (_tool is not null)
+        {
+            SelectTool(null);
+        }
+        else if (_document.SelectedId is not null)
+        {
+            _document.SelectedId = null;
+            Changed();
+        }
+        else
+        {
+            Dismiss();
+        }
+    }
+
+    /// <summary>
+    /// 关（Esc 退到底、✕）：没改过一下就关；改过的第一下只响一声、读屏说「再按一次」，2 秒内再来一下才放弃（mac dismiss）；
+    /// 期间有了变化（Changed、点了图、按了别的键）就要重新来两下（PLAN-v29 S7）。
+    /// </summary>
+    private void Dismiss()
+    {
+        var now = Environment.TickCount64;
+        if (!IsChanged || (_escapeArmedAt != 0 && now - _escapeArmedAt <= EscapeAgainMs))
+        {
+            Close();
+            return;
+        }
+
+        _escapeArmedAt = now;
+        SystemSound.Beep();
+        Announce(T("再按一次 Esc 放弃这些改动"));
+    }
+
+    private void Announce(string text) => SelectionOverlayWindow.Announce(_scroller, text);
+
+    /// <summary>撤销 / 重做：打着的字先收下；没有可撤的响一声。</summary>
+    private void Step(bool redo)
+    {
+        if (_drag != Drag.None)
+        {
+            return;
+        }
+
+        CommitText();
+        if (!(redo ? _document.Redo() : _document.Undo()))
+        {
+            SystemSound.Beep();
+            return;
+        }
+
+        Changed();
+    }
+
+    // ---- 出图
+
+    /// <summary>
+    /// 出图的像素：收下裁剪框和打着的字，等一键打码做完，叠上标注、裁好。没画标注又没裁时就是原图那一份（不拷）。
+    /// 一条条画（原图 + 标注）再拼起来。
+    /// </summary>
+    private async Task<(byte[] Bgra, int Width, int Height)> PixelsAsync()
+    {
+        FinishCropping(apply: true);
+        CommitText();
+        if (_redaction is { IsCompleted: false } redaction)
+        {
+            // 自动打码还在识字：等它落下再出图（A1），号码不跟着图出去
+            await redaction;
+        }
+
+        var area = Area;
+        if (_document.Items.Count == 0)
+        {
+            return (_crop is null ? _bgra : ImageCrop.Crop(_bgra, _width, _height, area), area.Width, area.Height);
+        }
+
+        var device = CanvasDevice.GetSharedDevice();
+        var output = new byte[area.Width * area.Height * 4];
+        for (var index = area.Top / BandRows; index * BandRows < area.Bottom; index++)
+        {
+            var bandTop = index * BandRows;
+            using var band = Band(device, index, cache: false);
+            var from = Math.Max(area.Top, bandTop);
+            var to = Math.Min(area.Bottom, bandTop + (int)band.SizeInPixels.Height);
+            using var target = new CanvasRenderTarget(device, area.Width, to - from, 96);
+            using (var ds = target.CreateDrawingSession())
+            {
+                DrawBand(ds, band, bandTop, _document.Items, new PointD(area.Left, from), 1, _scale);
+            }
+
+            var pixels = target.GetPixelBytes();
+            Buffer.BlockCopy(pixels, 0, output, (from - area.Top) * area.Width * 4, pixels.Length);
+        }
+
+        return (output, area.Width, area.Height);
+    }
+
+    /// <summary>拼成 PNG；没画标注、没裁、手里有编好的原图时直接用它。</summary>
+    private async Task<byte[]?> ComposeAsync()
+    {
+        try
+        {
+            var (bgra, width, height) = await PixelsAsync();
+            return ReferenceEquals(bgra, _bgra) && _png is not null ? _png : await ImageCodec.BgraToPngAsync(width, height, bgra);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("screenshot.long-export-failed", ex);
+            return null;
+        }
+    }
+
+    /// <summary>出图、识字的时候：键盘鼠标不接，栏变淡（不写字，同 mac）。</summary>
+    private void SetBusy(bool on)
+    {
+        _busy = on;
+        _bar.IsHitTestVisible = _tray.IsHitTestVisible = !on;
+        Motion.Fade(_bar, on ? 0.5f : 1f, MotionCurves.FadeInSeconds);
+    }
+
+    private async void Copy()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        var png = await ComposeAsync();
+        if (png is not null && await ScreenshotOutput.CopyPngAsync(png, Area.Width, Area.Height, scale: _scale))
+        {
+            AutoUpload(png);
+            WriteBack(png, null);
+            Close();
+            return;
+        }
+
+        SetBusy(false);
+        NoticeHost.Show(T("没能拷贝"), T("再试一次，或者先存储"), NoticeTone.Warning);
+    }
+
+    /// <summary>截完自动上传（PLAN-v51）：刚拼好的长截图在这里出图也算；从截图历史打开改的不传（mac !fromHistory）。</summary>
+    private readonly bool _uploads;
+
+    private void AutoUpload(byte[] png)
+    {
+        if (_uploads)
+        {
+            ShotUploader.Auto(png, _scale);
+        }
+    }
+
+    /// <summary>「完成」（PLAN-v29 S8）：标注存回截图历史那一条，不拷贝、不存文件、不出角落卡，关掉窗口。</summary>
+    private async void FinishToHistory()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        var png = await ComposeAsync();
+        if (png is not null)
+        {
+            WriteBack(png, null);
+            Close();
+            NoticeHost.Show(T("已存回截图历史"), string.Empty, NoticeTone.Normal);
+            return;
+        }
+
+        SetBusy(false);
+        NoticeHost.Show(T("没能存回"), T("再试一次，或者先拷贝"), NoticeTone.Warning);
+    }
+
+    /// <summary>
+    /// 识字并拷贝（REVIEW G5）：认现在这张（裁过的认裁过的，打过码的认不出来，同 mac），文字放进剪贴板、窗口留着接着标。
+    /// 比引擎上限高的分段认（OcrService.RecognizeTallAsync）。
+    /// </summary>
+    private async Task RecognizeAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var (bgra, width, height) = await PixelsAsync();
+            // 图里有二维码 / 条码就拷码的内容，不再识字（REVIEW R105，同 mac 长图标注的识字）；认码不用识字组件
+            if (await OcrService.CopyBarcodesAsync(bgra, width, height))
+            {
+                return;
+            }
+
+            if (!OcrService.HasEngine)
+            {
+                NoticeHost.Show(T("没装中文识字组件"), string.Empty, NoticeTone.Warning, NoticeActions.SystemSettings("ms-settings:regionlanguage"));
+                return;
+            }
+
+            var text = await OcrService.RecognizeTallAsync(bgra, width, height, SettingsService.Current.OcrJoinLines);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                NoticeHost.Show(T("没有识别到文字"), string.Empty, NoticeTone.Warning);
+                return;
+            }
+
+            if (ClipboardWriter.WriteText(text))
+            {
+                ClipboardService.Instance?.MarkOwnWrite();
+                ClipboardService.Instance?.Store.RecordOwnText(text);
+            }
+
+            var preview = text.Replace('\n', ' ').Trim();
+            NoticeHost.Show(T("已复制识别的文字"), preview.Length > 30 ? preview[..30] + "…" : preview, NoticeTone.Normal);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("long-annotate.ocr-failed", ex);
+            NoticeHost.Show(T("识字失败"), ex.Message, NoticeTone.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void Save(bool saveAs)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        var (at, size) = (_window.AppWindow.Position, _window.AppWindow.Size);
+        var png = await ComposeAsync();
+        if (png is not null && saveAs && _historyId is not null)
+        {
+            // 窗口盖着整块屏：先回写历史、收掉，再问存哪儿（mac emit），存盘框不浮在压暗的屏幕上；点了取消，改动在历史那一条里。
+            // 没有那一条的（历史关着）照旧开着问：取消了还能接着标，收掉就全没了
+            WriteBack(png, null);
+            Close();
+        }
+
+        var path = png is null
+            ? null
+            : !saveAs
+                ? await ScreenshotOutput.QuickSavePngAsync(png, scale: _scale)
+                : _closed
+                    ? await ScreenshotOutput.SavePngAsAsync(new PixelBounds(at.X, at.Y, at.X + size.Width, at.Y + size.Height), png, _scale)
+                    : await ScreenshotOutput.SavePngAsAsync(_window.AppWindow, png, _scale);
+        if (png is not null && path is not null)
+        {
+            AutoUpload(png);
+            WriteBack(png, path);
+            Close();
+            return;
+        }
+
+        // 另存为点了取消、或者没存成（自己报了原因）：窗口还开着就留在这里接着标。
+        if (!_closed)
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// 回写截图历史的那一条：标注和成品换新的。打过码、裁过的原图也换掉：打过码的那几块烧进去、标注里不带马赛克
+    /// （第四轮体检 E6），裁过的宽高跟着改、标注挪到新的左上角。两个调用的地方回写完都关窗口，所以没裁时直接打在 _bgra 上，
+    /// 不另拷一份几百 MB 的长图。
+    /// </summary>
+    private void WriteBack(byte[] png, string? savedPath)
+    {
+        if (_historyId is not { } id || ShotHistory.Instance is not { } history)
+        {
+            return;
+        }
+
+        // 窗口已经收了（另存为先收再问）：标注回写过了，只补上存到哪
+        if (_closed && savedPath is not null)
+        {
+            history.MarkSaved(id, savedPath);
+            return;
+        }
+
+        var area = Area;
+        var cropped = _crop is not null;
+        bool Reaches(RectD box) => box.X < area.Width && box.Right > 0 && box.Y < area.Height && box.Bottom > 0;
+        // 裁到外面去的不留；聚光灯压暗的是框外面，框裁掉了也还在起作用
+        var annotations = _document.Items
+            .Where(item => item.Kind != AnnotationKind.Mosaic)
+            .Select(item => item.Offset(-area.Left, -area.Top))
+            .Where(item => !cropped || item.Kind == AnnotationKind.Spotlight || Reaches(item.Bounds(_scale)))
+            .Select(item => ShotAnnotations.ToData(item, 0, 0))
+            .ToList();
+        if (cropped || _document.Items.Any(item => item.Kind == AnnotationKind.Mosaic))
+        {
+            var bgra = cropped ? ImageCrop.Crop(_bgra, _width, _height, area) : _bgra;
+            AnnotationRenderer.BurnMosaics(_document.Items, _source, _scale, bgra, area.Width, area.Height, area.Left, area.Top);
+            (int, int)? size = cropped ? (area.Width, area.Height) : null;
+            // 还没编完就交过去：窗口一关就去拖这一条的，要等到打过码的这张
+            history.UpdateAnnotations(id, annotations, png, ImageCodec.BgraToPngAsync(area.Width, area.Height, bgra), size);
+        }
+        else
+        {
+            history.UpdateAnnotations(id, annotations, png);
+        }
+
+        if (savedPath is not null)
+        {
+            history.MarkSaved(id, savedPath);
+        }
+    }
+
+    private void OnDragEnded(object sender, PointerRoutedEventArgs e) => EndDrag();
+
+    private void Release()
+    {
+        _closed = true;
+        if (ReferenceEquals(_instance, this))
+        {
+            _instance = null;
+        }
+
+        // 输入框跟着窗口拆掉时会失去焦点：别再收字
+        _textEditor = null;
+        _backdropBitmap?.Dispose();
+        _backdropBitmap = null;
+        _backdropBgra = null;
+        foreach (var band in _bands.Values)
+        {
+            band.Dispose();
+        }
+
+        _bands.Clear();
+        try
+        {
+            // 画布（Win2D）是 C++ 写的：它事件上挂的函数抓着这里、这里又拿着它，就成了认不出的环，关掉的窗口一扇都放不掉。
+            // 挂的一个都不能落下，拿着的也要放手（Win2D 文档「Avoiding memory leaks」；只摘不放手实测照样漏）
+            if (_backdrop is { } backdrop)
+            {
+                _backdrop = null;
+                backdrop.Draw -= OnBackdropDraw;
+                backdrop.RemoveFromVisualTree();
+            }
+
+            if (_view is { } view)
+            {
+                _view = null;
+                view.RegionsInvalidated -= OnRegions;
+                view.PointerPressed -= OnPressed;
+                view.PointerMoved -= OnMoved;
+                view.PointerReleased -= OnDragEnded;
+                view.PointerCaptureLost -= OnDragEnded;
+                view.PointerWheelChanged -= OnWheel;
+                view.RemoveFromVisualTree();
+            }
+        }
+        catch
+        {
+            // 已经拆了。
+        }
+    }
+}

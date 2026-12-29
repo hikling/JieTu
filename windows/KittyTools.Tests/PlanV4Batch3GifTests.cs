@@ -1,0 +1,134 @@
+// 转 GIF 的单测：GIF 结构（头 / 循环扩展 / 两帧 / 尾）、缩放规则、抽帧步长。
+using KittyTools.Core;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace KittyTools.Tests;
+
+[TestClass]
+public sealed class GifWriterTests
+{
+    private static byte[] Frame(int width, int height, byte b, byte g, byte r)
+    {
+        var bgra = new byte[width * height * 4];
+        for (var index = 0; index < bgra.Length; index += 4)
+        {
+            bgra[index] = b;
+            bgra[index + 1] = g;
+            bgra[index + 2] = r;
+            bgra[index + 3] = 255;
+        }
+
+        return bgra;
+    }
+
+    [TestMethod]
+    public void WritesGif89aWithLoopAndFrames()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new GifWriter(stream, 8, 8, 10))
+        {
+            writer.AddFrame(Frame(8, 8, 0, 0, 255));
+            writer.AddFrame(Frame(8, 8, 0, 255, 0));
+            writer.Finish();
+        }
+
+        var bytes = stream.ToArray();
+        CollectionAssert.AreEqual("GIF89a"u8.ToArray(), bytes[..6]);
+        Assert.AreEqual(0x3B, bytes[^1]);
+        Assert.AreEqual(2, Count(bytes, new byte[] { 0x2C }));
+        Assert.IsTrue(Contains(bytes, "NETSCAPE2.0"u8));
+    }
+
+    [TestMethod]
+    public void EmptyGifStillValid()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new GifWriter(stream, 4, 4))
+        {
+            writer.Finish();
+        }
+
+        var bytes = stream.ToArray();
+        CollectionAssert.AreEqual("GIF89a"u8.ToArray(), bytes[..6]);
+        Assert.AreEqual(0x3B, bytes[^1]);
+    }
+
+    private static int Count(byte[] haystack, byte[] needle)
+    {
+        var count = 0;
+        for (var index = 0; index <= haystack.Length - needle.Length; index++)
+        {
+            var match = true;
+            for (var inner = 0; inner < needle.Length; inner++)
+            {
+                if (haystack[index + inner] != needle[inner])
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static bool Contains(byte[] haystack, ReadOnlySpan<byte> needle)
+        => haystack.AsSpan().IndexOf(needle) >= 0;
+}
+
+[TestClass]
+public sealed class GifRulesTests
+{
+    /// <summary>PLAN-v43 起照 mac VideoExportTests.sizeCapsWidthAt960：宽超过 960 才缩、高取偶数（原来是长边 800）。</summary>
+    [TestMethod]
+    public void CapsWidthAt960()
+    {
+        Assert.AreEqual((960, 540), GifRules.TargetSize(1280, 720));
+        Assert.AreEqual((960, 624), GifRules.TargetSize(3420, 2224));
+        // 按比例算出奇数高时取偶数
+        Assert.AreEqual((960, 320), GifRules.TargetSize(3000, 1001));
+        // 不比原片大：本来就不宽的原样
+        Assert.AreEqual((960, 540), GifRules.TargetSize(960, 540));
+        Assert.AreEqual((640, 1200), GifRules.TargetSize(640, 1200));
+        Assert.AreEqual((1, 1), GifRules.TargetSize(0, 0));
+    }
+
+    /// <summary>PLAN-v43 起照 mac VideoExportTests.framesAt15fpsUpTo60Seconds（原来 10 fps、多一帧）。</summary>
+    [TestMethod]
+    public void FramesAt15FpsUpTo60Seconds()
+    {
+        Assert.AreEqual(30, GifRules.FrameCount(2));
+        // 超过 60 s 只转前 60 s
+        Assert.AreEqual(900, GifRules.FrameCount(95.4));
+        // 浮点误差别多出或少掉一帧：1.4 s 是 21 帧
+        Assert.AreEqual(21, GifRules.FrameCount(1.4));
+        // 不到一帧也给一帧；什么都没有就没有
+        Assert.AreEqual(1, GifRules.FrameCount(0.03));
+        Assert.AreEqual(0, GifRules.FrameCount(0));
+        Assert.AreEqual(1, GifRules.SampleStep(15));
+        Assert.AreEqual(2, GifRules.SampleStep(30));
+        Assert.AreEqual(4, GifRules.SampleStep(60));
+        Assert.AreEqual(1, GifRules.SampleStep(0));
+    }
+
+    [TestMethod]
+    public void NearestScaleCopiesCorners()
+    {
+        var source = new byte[]
+        {
+            1, 2, 3, 255, 4, 5, 6, 255,
+            7, 8, 9, 255, 10, 11, 12, 255,
+        };
+        var scaled = GifRules.NearestScale(source, 2, 2, 4, 4);
+        Assert.AreEqual(4 * 4 * 4, scaled.Length);
+        Assert.AreEqual(1, scaled[0]);
+        Assert.AreEqual(4, scaled[3 * 4]);
+        Assert.AreEqual(7, scaled[12 * 4]);
+        Assert.AreEqual(10, scaled[15 * 4]);
+    }
+}

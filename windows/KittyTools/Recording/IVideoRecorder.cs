@@ -1,0 +1,28 @@
+// 录屏器的统一接口（PLAN-v6 第 1 批）：WGC 主路径和 GDI 退路都实现它，RecordingHost 只认这个。
+namespace KittyTools;
+
+internal interface IVideoRecorder : IDisposable
+{
+    int Frames { get; }
+
+    long ElapsedMs { get; }
+
+    string TemporaryPath { get; }
+
+    string OutputPath { get; }
+
+    /// <summary>录制线程还在跑：没人叫停却停了 = 录制意外结束（RecordingHost 每秒看一次，照存已录的部分）。</summary>
+    bool Running { get; }
+
+    /// <summary>停下、写完，交回存好的文件；没存成是 null（临时文件多半还在 <see cref="TemporaryPath"/>）。</summary>
+    string? Stop();
+
+    /// <summary>
+    /// 暂停 / 继续（PLAN-v26 V1）：界面只设这个，录制线程照它停写画面和声音、停掉声音设备；继续后时间戳减掉暂停了多久，
+    /// 一个文件写到底。
+    /// </summary>
+    bool Paused { get; set; }
+
+    /// <summary>录制中的实时备注（麦克风 / 系统声音断了会变），给 HUD 的橙字用。</summary>
+    string? LiveNote { get; }
+}
