@@ -431,6 +431,7 @@ internal sealed partial class TranslateWindow : Window
             }
         };
         _coordinator.Announce += Announce;
+        _coordinator.SourceRecognized += SetSourceQuietly;
         Speech.Changed += OnSpeechChanged;
         _widthDip = Math.Max(MinWidthDip, (int)Math.Round(SettingsService.Current.TranslateWindowWidth));
         ApplyFontScale();
@@ -554,6 +555,18 @@ internal sealed partial class TranslateWindow : Window
         _noActivate = false;
         RemoveNoActivateStyle();
         Bring(text, replace);
+        ShowCore(activate: true, ConfiguredPlacement);
+        ActivateWindow();
+        FocusSource();
+    }
+
+    public void ShowImage(byte[] png, TranslateOverlayShot? shot)
+    {
+        _noActivate = false;
+        RemoveNoActivateStyle();
+        _coordinator.Hidden = false;
+        SetSourceQuietly(string.Empty);
+        _coordinator.TranslateImage(png, shot);
         ShowCore(activate: true, ConfiguredPlacement);
         ActivateWindow();
         FocusSource();
@@ -1119,20 +1132,22 @@ internal sealed partial class TranslateWindow : Window
 
     // ---- 语言
 
-    /// <summary>源胶囊：固定的写语言名；自动时写检测到的（还没翻译时「自动检测」）。目标同理（还没翻译时「自动」）。</summary>
+    /// <summary>源胶囊：固定的写语言名；纯 AI 自动检测期间显示「识别中…」，收到 AI 识别结果后实时换为真实语种。</summary>
     private void UpdateHeader()
     {
         var settings = SettingsService.Current;
         var source = Langs.FromCode(settings.TranslateSource);
         var target = Langs.FromCode(settings.TranslateTarget);
-        // 按语言认「自动」（PLAN-v37 C：以前拿显示的字比）
         var shownSource = source ?? _coordinator.FixedSource ?? _coordinator.Detected;
-        var shownTarget = target ?? _coordinator.Target;
-        // 窄的时候两个胶囊一起收掉「自动」小字（PLAN-v41 复查 C5，mac ViewThatFits：先摆带「自动」的那一排、量一下放不放得下，
-        // 放不下才换不带的；只收一个会让它看着像固定语言）。原来是按宽度估（不到 400 就不带）
-        var sourceTitle = shownSource?.ShortTitle() ?? T("自动检测");
+        var detectedTitle = source is null && _coordinator.FixedSource is null ? _coordinator.DetectedDisplayTitle : null;
+        var shownTarget = target ?? (_coordinator.IsDetectingTarget ? null : _coordinator.Target);
+        var sourceTitle = source is not null
+            ? source.ShortTitle()
+            : _coordinator.IsDetectingLanguage
+                ? T("识别中…")
+                : detectedTitle ?? shownSource?.ShortTitle() ?? T("自动检测");
         var targetTitle = shownTarget?.ShortTitle() ?? T("自动");
-        var sourceAuto = source is null && shownSource is not null;
+        var sourceAuto = source is null && !_coordinator.IsDetectingLanguage && (detectedTitle is not null || shownSource is not null);
         var targetAuto = target is null && shownTarget is not null;
         // 流式时每来一段字都走到这里：语言、宽、复制即译胶囊都没变就用上次量的结果，不来回重建胶囊
         var fitKey = $"{sourceTitle}|{targetTitle}|{sourceAuto}|{targetAuto}|{_widthDip}|{SettingsService.Current.CopyTranslate}";
@@ -1245,11 +1260,11 @@ internal sealed partial class TranslateWindow : Window
         Retranslate();
     }
 
-    /// <summary>换了源 / 目标：浮窗开着、有原文才重译。</summary>
+    /// <summary>换了源 / 目标：浮窗开着、有原文或待识图截图才重译。</summary>
     private void Retranslate()
     {
         UpdateHeader();
-        if (_coordinator.SourceText.Trim().Length > 0)
+        if (_coordinator.SourceText.Trim().Length > 0 || _coordinator.HasPendingImage)
         {
             _coordinator.Start();
         }
@@ -1288,7 +1303,9 @@ internal sealed partial class TranslateWindow : Window
 
     private void RefreshSourceArea()
     {
-        _source.PlaceholderText = _coordinator.MissedSelection ? MissedPlaceholder : SourcePlaceholder;
+        _source.PlaceholderText = _coordinator.IsVisionPending
+            ? T("正在通过 AI 识图识别文字…")
+            : _coordinator.MissedSelection ? MissedPlaceholder : SourcePlaceholder;
         var note = DirectionNote();
         var noteAppears = note is not null && _note.Visibility == Visibility.Collapsed;
         _note.Text = note ?? string.Empty;

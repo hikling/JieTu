@@ -309,7 +309,7 @@ internal sealed class TranslateServiceStore
         TranslateRequest request,
         CancellationToken cancellationToken)
     {
-        if (!request.IsWord && !request.Explains && OutputTokens(service) is { } tokens)
+        if (request.ImagePng is null && !request.IsWord && !request.Explains && OutputTokens(service) is { } tokens)
         {
             var pieces = LongText.Split(request.Text, LongText.Budget(tokens));
             if (pieces.Count > 1)
@@ -354,10 +354,31 @@ internal sealed class TranslateServiceStore
     {
         var done = string.Empty;
         string? last = null;
-        foreach (var piece in pieces)
+        AiDetectedLanguage? locked = null;
+        for (var index = 0; index < pieces.Count; index++)
         {
+            var piece = pieces[index];
             var latest = string.Empty;
-            await foreach (var text in Dispatch(service, request with { Text = piece.Text }, cancellationToken))
+            var chunkRequest = index == 0
+                ? request with
+                {
+                    Text = piece.Text,
+                    OnLanguageDetected = info =>
+                    {
+                        locked = info;
+                        request.OnLanguageDetected?.Invoke(info);
+                    },
+                }
+                : request with
+                {
+                    Text = piece.Text,
+                    From = locked?.Source ?? request.From,
+                    To = locked?.Target ?? request.To,
+                    DetectLanguage = false,
+                    AutoTarget = false,
+                    OnLanguageDetected = null,
+                };
+            await foreach (var text in Dispatch(service, chunkRequest, cancellationToken))
             {
                 latest = text;
                 // 后面几段开头的「思考中」（空串）只是没新字，不再让卡片回到「思考中」

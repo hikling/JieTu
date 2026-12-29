@@ -181,8 +181,8 @@ internal sealed partial class ScreenshotSession
         var windows = WindowList.Capture();
         // 悬停识别元素（PLAN-v20 E1）：每次框选重新问（窗口里的东西会变）
         ElementFinder.Reset();
-        // 增量翻译亮着：截图翻译也接进浮窗，不盖回原图（PLAN-v60 §1）
-        var overlays = mode == ScreenshotMode.Translate && SettingsService.Current.TranslateScreenshotOverlay && !TranslateHost.IsIncremental;
+        // 增量翻译亮着或开启纯 AI 识图截图翻译时，直接进翻译浮窗，不走本地 OCR 盖回原图
+        var overlays = mode == ScreenshotMode.Translate && SettingsService.Current.TranslateScreenshotOverlay && !TranslateHost.IsIncremental && !UsesAiVisionScreenshotTranslate();
         var session = new ScreenshotSession(overlays ? ScreenshotMode.Capture : mode, screens, windows)
         {
             _sourceName = source,
@@ -1249,8 +1249,9 @@ internal sealed partial class ScreenshotSession
             return;
         }
 
-        // 开着「把译文直接盖回截图上」：留在截图页里就地翻（PLAN-v16 S1）；关着照旧交给翻译浮窗
+        // 开着「把译文直接盖回截图上」且未走纯 AI 识图：留在截图页里就地翻；否则交给翻译浮窗
         if (SettingsService.Current.TranslateScreenshotOverlay &&
+            !UsesAiVisionScreenshotTranslate() &&
             _overlays.FirstOrDefault(item => item.Screen == screen) is { } overlay)
         {
             overlay.TranslateInPlace();
@@ -1413,6 +1414,49 @@ internal sealed partial class ScreenshotSession
         }
 
         Outcome = "translate";
+
+        // 纯 AI 识图直译：跳过本地 Windows OCR，直接缩放 PNG 后交给 AI 识别任意国家语言并翻译
+        if (UsesAiVisionScreenshotTranslate())
+        {
+            try
+            {
+                var png = await SelectionPngAsync();
+                if (png is null || _finished || cancellationToken.IsCancellationRequested)
+                {
+                    if (!_finished)
+                    {
+                        Finish();
+                    }
+
+                    return;
+                }
+
+                var scaled = await ImageCodec.ScaledPngAsync(png, 1600) ?? png;
+                TranslateOverlayShot? shot = null;
+                if (await ImageCodec.PngToBgraAsync(png) is { } decoded)
+                {
+                    shot = new TranslateOverlayShot(decoded.Bgra, decoded.Width, decoded.Height, GlobalRect(screen, selection), screen.Scale);
+                }
+
+                if (_finished || cancellationToken.IsCancellationRequested)
+                {
+                    EndOutput();
+                    return;
+                }
+
+                Finish();
+                TranslateHost.ShowImage(scaled, shot);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("screenshot.vision-translate-failed", ex);
+                NoticeHost.Show(T("截图翻译失败"), ex.Message, NoticeTone.Error);
+                Finish();
+            }
+
+            return;
+        }
+
         if (!OcrService.HasEngine)
         {
             NoticeHost.Show(
@@ -1466,4 +1510,7 @@ internal sealed partial class ScreenshotSession
             Finish();
         }
     }
+
+    private static bool UsesAiVisionScreenshotTranslate()
+        => SettingsService.Current.TranslateScreenshotAiVision && TranslateCoordinator.HasEnabledAiService;
 }

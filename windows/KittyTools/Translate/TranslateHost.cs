@@ -170,6 +170,14 @@ internal static class TranslateHost
     /// 截图翻译：原文按设置记进剪贴板历史、或当成复制一次（F6）；浮窗照「浮窗位置」放（跟随鼠标 / 上次位置，D2 照 mac）。
     /// </summary>
     /// <param name="shot">截图翻译、截图工具栏的「翻译」交过来的那块图（浮窗上给「盖回原图」，PLAN-v41 R210）；钉图上的翻译没有。</param>
+    /// <summary>纯 AI 识图截图翻译：直接弹出浮窗并把缩放后的 PNG 交给 AI 识别语种、提取原文并流式翻译。</summary>
+    public static void ShowImage(byte[] png, TranslateOverlayShot? shot = null)
+    {
+        OverlayHost.Hide(restoreForeground: false);
+        _window ??= new TranslateWindow();
+        _window.ShowImage(png, shot);
+    }
+
     public static void ShowRecognized(string text, TranslateOverlayShot? shot = null)
     {
         if (SettingsService.Current.TranslateCopyRecognized && ClipboardWriter.WriteText(text))

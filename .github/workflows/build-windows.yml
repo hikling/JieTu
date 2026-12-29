@@ -94,7 +94,7 @@ jobs:
           }
           Write-Host "Using ISCC: $iscc"
 
-          $version = "1.0.0"
+          $version = "1.1.0"
           $stageDir = (Resolve-Path "dist/JieTu").Path
           New-Item -ItemType Directory -Force artifacts | Out-Null
           $outDir = (Resolve-Path "artifacts").Path
@@ -111,8 +111,8 @@ jobs:
       - name: Upload Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JieTu-1.0.0-windows-x64-setup
-          path: artifacts/JieTu-1.0.0-windows-x64-setup.exe
+          name: JieTu-1.1.0-windows-x64-setup
+          path: artifacts/JieTu-1.1.0-windows-x64-setup.exe
           retention-days: 30
 
       - name: Publish Release Asset
@@ -120,34 +120,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.0.0"
-          $setup = "artifacts/JieTu-1.0.0-windows-x64-setup.exe"
+          $tag = "v1.1.0"
+          $setup = "artifacts/JieTu-1.1.0-windows-x64-setup.exe"
           $notes = @"
-          ### JieTu v1.0.0（Windows x64 安装版）
+          ### JieTu v1.1.0（Windows x64 安装版）
 
-          **JieTu** 是一款专为 Windows 打造的轻量原生桌面效率工具，采用**曜石石墨（Obsidian Graphite）**极简界面与**亮银取景框**图标，专注 4 项高频核心能力。
+          本次更新全面升级为 **纯 AI 语种自动识别与 AI 识图翻译**，彻底解决外语短词被误判为英语、以及 Windows 本地缺少多语种 OCR 包导致的截图翻译乱码问题。
 
-          **核心功能（4 项）：**
-          - **截图 / OCR**：区域与窗口框选（支持自由开关自动框出指针下窗口）、长截图、钉图、标注与文字识别，支持「不显示缩略图 / 关闭动态效果」彻底无飞入动画
-          - **剪贴板**：历史搜索、富文本与图片预览、钉选与粘贴队列
-          - **翻译**：划词翻译、截图翻译、增量翻译、AI 附加请求参数、翻译浮窗与历史记录
-          - **录屏 / 录音**：区域与全屏录屏、系统音频/麦克风录制与视频压缩
-
-          **稳定性与体验优化：**
-          - 修复 Windows 10 截图遮罩生命周期与 Win2D 渲染闪退问题，为 Win11 专属 DWM 属性补充系统版本判断
-          - 后台剪贴板 OCR 自动节流并在截图/录屏时暂停让路，缩短截图遮罩首帧响应
-          - 首次启动自动平滑迁移旧版数据与 Windows 凭据管理器中的密钥
+          **v1.1.0 重点更新：**
+          - **纯 AI 自动识别全球语种**：启用 AI 服务且源语言为「自动检测」时，完全跳过本地正则/ELS 猜测，单次流式请求由 AI 精准识别任意国家语言并自动决定双向翻译方向，实时刷新浮窗顶栏语种胶囊、朗读语音与历史记录
+          - **纯 AI 识图直译（默认开启）**：截图翻译直接将选区图片发给支持视觉的 AI 模型（兼容 OpenAI / Azure / Anthropic），跳过系统本地 OCR，一键识别并翻译日/韩/俄/泰/阿/法/德等任意语种，同时自动回填原文框
+          - **保留完整稳定性与曜石石墨 UI**：含 Win10 闪退修复、亮银取景框图标、旧数据平滑迁移与单文件安装程序
 
           **安装方式：**
-          下载下方单文件安装程序 `JieTu-1.0.0-windows-x64-setup.exe`，双击一键安装（免管理员权限，支持开机启动、桌面快捷方式与完整卸载）。
+          下载下方单文件安装程序 `JieTu-1.1.0-windows-x64-setup.exe`，双击直接覆盖升级（自动保留现有设置与历史数据）。
           "@ -replace '(?m)^          ', ''
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup --clobber --repo ${{ github.repository }}
-            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.0.0 (Windows x64)" --notes $notes
+            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.1.0 (Windows x64)" --notes $notes
           } else {
             gh release create $tag $setup `
               --repo ${{ github.repository }} `
-              --title "JieTu v1.0.0 (Windows x64)" `
+              --title "JieTu v1.1.0 (Windows x64)" `
               --notes $notes
           }

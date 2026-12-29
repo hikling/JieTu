@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "1.1.0",
+      "date": "2026-12-29",
+      "summary": "纯 AI 语种自动识别与 AI 识图翻译升级：彻底告别本地弱语种猜测与系统 OCR 语言包限制，支持全球多语种精准识别并实时刷新界面语言标签。",
+      "summaryEn": "Pure-AI language detection and AI vision screenshot translation: bypasses local heuristic guessing and Windows OCR language pack limits for accurate global language detection and translation.",
+      "items": [
+        {
+          "type": "feat",
+          "scope": "翻译",
+          "scopeEn": "Translate",
+          "text": "启用 AI 服务时彻底跳过本地语种猜测，单次流式请求由 AI 自动识别源语种（含小语种）与双向翻译方向，并实时更新顶栏语种标签、朗读语音与历史记录",
+          "textEn": "Bypass local heuristic detection when AI services are enabled; AI detects the exact source language and direction in one streaming pass and updates header pills, TTS, and history live"
+        },
+        {
+          "type": "feat",
+          "scope": "截图翻译",
+          "scopeEn": "Screenshot Translate",
+          "text": "新增「截图翻译使用 AI 识图（跳过本地 OCR）」开关（默认开启），直接发图给 AI 模型识字、判语种并流式翻译，日/韩/俄/泰/阿/欧语全通杀",
+          "textEn": "Added “Use AI vision for screenshot translation” (on by default) to send screenshots directly to vision-capable AI models for accurate multilingual OCR and translation"
+        }
+      ]
+    },
+    {
       "version": "1.0.0",
       "date": "2026-12-29",
       "summary": "JieTu 首个正式版：专注剪贴板、截图/OCR、翻译（含增量翻译与 AI 附加请求参数）与录屏录音，采用曜石石墨视觉体系与亮银取景框图标，修复 Win10 截图闪退与动效问题，并提供独立 .exe 安装程序。",

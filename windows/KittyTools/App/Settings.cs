@@ -257,6 +257,9 @@ internal sealed partial class Settings
     /// </summary>
     public bool TranslateScreenshotOverlay { get; set; }
 
+    /// <summary>截图翻译优先使用 AI 识图直译（跳过本地 Windows OCR，支持任意国家语言，默认开）。</summary>
+    public bool TranslateScreenshotAiVision { get; set; } = true;
+
     /// <summary>英文单词用真人发音（有道词典的录音；关掉或取不到时用系统声音，PLAN-v14 V8，键名同 mac translateWordRecording）。</summary>
     public bool TranslateWordRecording { get; set; } = true;
 

@@ -111,6 +111,13 @@ internal sealed partial class SettingsWindow
             SettingsService.Save();
             SettingsUi.SetInfo(copyRecognized, CopyRecognizedInfo());
         }, T("复制即译弹出的翻译不会自动复制，免得覆盖你刚复制的原文。")));
+        Anchor("translate.aiVision", AddToggle(T("截图翻译使用 AI 识图（跳过本地 OCR）"),
+            T("直接发图给 AI 识别任意国家语言并翻译，不依赖系统 OCR 语言包"),
+            settings.TranslateScreenshotAiVision, isOn =>
+            {
+                settings.TranslateScreenshotAiVision = isOn;
+                SettingsService.Save();
+            }, T("启用 AI 翻译服务时，截图翻译直接将画面发给 AI 模型看图识字并翻译，支持日、韩、俄、泰、阿、法、德等所有语种；关闭后退回系统本地 OCR（支持盖回原图）。")));
         // 截图翻译的两行（PLAN-v41 R209，mac f0c40a27 可发现性 L1：issue #74 问过的不放「高级」）。两种结果各一张缩略图（PLAN-v53）；键照旧
         Anchor("translate.overlay", AddCard(Thumbnails.Row(T("截图翻译"),
             index => index == 1 ? T("译文按原来的位置盖回图上") : T("在翻译浮窗里看，能对比几个服务"),

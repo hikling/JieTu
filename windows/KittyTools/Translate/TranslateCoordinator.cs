@@ -79,12 +79,16 @@ internal sealed class TranslateCoordinator
     /// 只在 UI 线程上读写。
     /// </summary>
     private static readonly TranslateCache Cache = new();
+    private static readonly Dictionary<string, AiDetectedLanguage> AiLangCache = new();
     private static int _cacheClears;
 
     private readonly List<TranslateCard> _cards = new();
     private readonly Dictionary<string, (int Run, CancellationTokenSource Cts)> _runs = new();
     private int _runCounter;
     private TranslateRequest? _request;
+    private byte[]? _pendingImagePng;
+    private bool _aiLanguageAccepted;
+    private bool _visionSourceAccepted;
 
     /// <summary>复制即译带来的原文（去首尾空白）：没改过就不自动复制（免得盖掉刚复制的原文）；别的入口开会话时清掉。</summary>
     private string? _copiedSource;
@@ -107,6 +111,9 @@ internal sealed class TranslateCoordinator
 
     /// <summary>给读屏的播报（焦点一直在原文框，卡上的对勾、星标读屏看不到）。</summary>
     public event Action<string>? Announce;
+
+    /// <summary>纯 AI 识图翻译提取出图片原文后回调（让浮窗静默填入原文框）。</summary>
+    public event Action<string>? SourceRecognized;
 
     public IReadOnlyList<TranslateCard> Cards => _cards;
 
@@ -150,8 +157,31 @@ internal sealed class TranslateCoordinator
     /// <summary>最近一次翻译的原文（去首尾空白）；复制即译拿它去重。</summary>
     public string? TranslatedSource { get; private set; }
 
-    /// <summary>本地检测出的原文语种（偏向第一 / 第二语言；纯数字等认不出时为 null）。</summary>
+    /// <summary>检测出的原文语种（纯 AI 模式下由 AI 返回；纯数字等认不出时为 null）。</summary>
     public Lang? Detected { get; private set; }
+
+    /// <summary>AI 返回的原始语种标记（内置 30 种之外的小语种也能正常显示名称）。</summary>
+    public string? DetectedRaw { get; private set; }
+
+    /// <summary>正在等待 AI 返回真实源语种（顶栏显示「识别中…」，不先乱猜英语）。</summary>
+    public bool IsDetectingLanguage { get; private set; }
+
+    /// <summary>正在等待 AI 决定自动目标语言。</summary>
+    public bool IsDetectingTarget { get; private set; }
+
+    /// <summary>正在通过 AI 识图提取截图里的原文。</summary>
+    public bool IsVisionPending { get; private set; }
+
+    /// <summary>顶栏源语言胶囊展示的检测结果名称。</summary>
+    public string? DetectedDisplayTitle => Detected?.ShortTitle()
+        ?? (DetectedRaw is { Length: > 0 } raw ? AiLanguageProtocol.DisplayExtraLanguage(raw) : null);
+
+    /// <summary>是否启用纯 AI 语种自动识别（只要有启用中的 AI 服务就完全不走本地猜测）。</summary>
+    public static bool HasEnabledAiService
+        => TranslateServiceStore.Instance?.Enabled.Any(service => service.Kind == TranslateKinds.Ai) == true;
+
+    /// <summary>当前会话是否带有待处理的截图（供切换语言重译用）。</summary>
+    public bool HasPendingImage => _pendingImagePng is { Length: > 0 };
 
     /// <summary>实际译成的语言。</summary>
     public Lang? Target { get; private set; }
@@ -248,9 +278,16 @@ internal sealed class TranslateCoordinator
         _copiedSource = null;
         _entry = null;
         _request = null;
+        _pendingImagePng = null;
+        _aiLanguageAccepted = false;
+        _visionSourceAccepted = false;
         _cards.Clear();
         IsWordLookup = false;
         Detected = null;
+        DetectedRaw = null;
+        IsDetectingLanguage = false;
+        IsDetectingTarget = false;
+        IsVisionPending = false;
         Target = null;
         FixedSource = null;
         AbandonedTarget = null;
@@ -320,11 +357,93 @@ internal sealed class TranslateCoordinator
     {
         SourceText = text;
         Replace = replace;
-        // 截图翻译在这之后另设（TranslateHost.ShowRecognized）
         OverlayShot = null;
+        _pendingImagePng = null;
         _copiedSource = fromCopy ? text.Trim() : null;
         _entry = null;
         Start();
+    }
+
+    /// <summary>纯 AI 识图翻译：跳过本地 Windows OCR，直接将截图 PNG 交给 AI 服务识字、判语种并翻译。</summary>
+    public void TranslateImage(byte[] png, TranslateOverlayShot? shot = null)
+    {
+        LanguageChanged = false;
+        Cancel();
+        SourceText = string.Empty;
+        TranslatedSource = string.Empty;
+        MissedSelection = false;
+        Replace = null;
+        OverlayShot = shot;
+        _pendingImagePng = png;
+        _copiedSource = null;
+        _entry = null;
+        _recordedPrimary = null;
+        _aiLanguageAccepted = false;
+        _visionSourceAccepted = false;
+        Notice = null;
+        OnlyDictionaries = false;
+        IsWordLookup = false;
+        _cards.Clear();
+
+        var settings = SettingsService.Current;
+        var (first, second) = Langs.Pair(settings.TranslateFirstLanguage, settings.TranslateSecondLanguage);
+        var fixedSource = Langs.FromCode(settings.TranslateSource);
+        var chosenTarget = Langs.FromCode(settings.TranslateTarget);
+        var autoTarget = chosenTarget is null || chosenTarget == fixedSource;
+        var target = autoTarget
+            ? (fixedSource?.SameLanguage(first) == true ? second : first)
+            : chosenTarget!.Value;
+
+        Detected = null;
+        DetectedRaw = null;
+        FixedSource = fixedSource;
+        Target = target;
+        AbandonedTarget = null;
+        IsDetectingLanguage = fixedSource is null;
+        IsDetectingTarget = autoTarget;
+        IsVisionPending = true;
+
+        _request = new TranslateRequest(
+            Text: string.Empty,
+            From: fixedSource,
+            To: target,
+            IsWord: false,
+            Explains: false,
+            InPanel: true,
+            DetectLanguage: fixedSource is null,
+            AutoTarget: autoTarget,
+            FirstLanguage: first,
+            SecondLanguage: second,
+            ImagePng: png);
+
+        if (TranslateServiceStore.Instance is { } store)
+        {
+            var collapsed = CollapsedIds();
+            _cards.AddRange(store.Enabled
+                .Where(service => service.Kind == TranslateKinds.Ai)
+                .Select(service => new TranslateCard
+                {
+                    Service = service,
+                    State = TranslateSession.StartState(collapsed.Contains(service.Id)),
+                }));
+        }
+
+        if (_cards.Count == 0)
+        {
+            IsDetectingLanguage = false;
+            IsDetectingTarget = false;
+            IsVisionPending = false;
+            Notice = T("请先在设置 › 翻译里启用一个 AI 服务以使用 AI 识图翻译");
+            Changed?.Invoke();
+            return;
+        }
+
+        Log.Info($"translate.vision-start bytes={png.Length} fixedSource={fixedSource?.Code() ?? "auto"} target={(autoTarget ? "auto" : target.Code())} services={_cards.Count}");
+        Changed?.Invoke();
+        foreach (var card in _cards.Where(card => card.State != CardState.Idle).ToList())
+        {
+            _ = RunAsync(card, fresh: true);
+        }
     }
 
     /// <summary>
@@ -438,6 +557,13 @@ internal sealed class TranslateCoordinator
     /// <summary>用当前原文开新会话（Enter、Ctrl+R、换了语言）。fresh：绕过短时缓存、用新结果覆盖（Ctrl+R，PLAN-v29 T1）。</summary>
     public void Start(bool fresh = false)
     {
+        if (SourceText.Trim().Length == 0 && _pendingImagePng is { Length: > 0 } pendingPng)
+        {
+            TranslateImage(pendingPng, OverlayShot);
+            return;
+        }
+
+        _pendingImagePng = null;
         LanguageChanged = false;
         Cancel();
         if (!Incremental)
@@ -466,9 +592,15 @@ internal sealed class TranslateCoordinator
         // 增量翻译开着时单个词也照译文翻：后面还要接，词典格式的释义接不起来
         var plan = PlanFor(text, wordMode: !Incremental);
         Detected = plan.Detected;
+        DetectedRaw = null;
         FixedSource = plan.FixedSource;
         Target = plan.Request.To;
         AbandonedTarget = plan.AbandonedTarget;
+        IsDetectingLanguage = plan.Request.DetectLanguage;
+        IsDetectingTarget = plan.Request.AutoTarget;
+        IsVisionPending = false;
+        _aiLanguageAccepted = false;
+        _visionSourceAccepted = false;
         _request = plan.Request;
         IsWordLookup = plan.Request.IsWord;
         _recordedPrimary = null;
@@ -490,7 +622,7 @@ internal sealed class TranslateCoordinator
                                store.Enabled.Any(service => TranslateKinds.IsRunnable(service.Kind) && TranslateKinds.IsDictionary(service.Kind));
         }
 
-        Log.Info($"translate.start chars={text.Length} from={Detected?.Code() ?? "?"} to={plan.Request.To.Code()} services={_cards.Count} " +
+        Log.Info($"translate.start chars={text.Length} from={(IsDetectingLanguage ? "ai-auto" : Detected?.Code() ?? "?")} to={(IsDetectingTarget ? "ai-auto" : plan.Request.To.Code())} services={_cards.Count} " +
                  $"collapsed={_cards.Count(card => card.State == CardState.Idle)} lookup={lookup} fresh={fresh}");
         Changed?.Invoke();
         foreach (var card in _cards.Where(card => card.State != CardState.Idle).ToList())
@@ -534,7 +666,11 @@ internal sealed class TranslateCoordinator
     }
 
     /// <summary>锁屏时清空短时缓存（ShellRuntime；退出时内存自然没了，清空翻译历史在 RunAsync 里认出来）。</summary>
-    public static void ForgetCache() => Cache.Clear();
+    public static void ForgetCache()
+    {
+        Cache.Clear();
+        AiLangCache.Clear();
+    }
 
     /// <summary>
     /// 错误卡上的「换一个免费服务」换成哪一种（PLAN-v29 T4，TranslateSession.FreeFallback）：null = 不给按钮。配置类、断网（TranslateError.Offline）、
@@ -679,8 +815,12 @@ internal sealed class TranslateCoordinator
         {
             try
             {
+                AiDetectedLanguage? aiDetected = null;
+                var serviceRequest = service.Kind == TranslateKinds.Ai
+                    ? request with { OnLanguageDetected = info => aiDetected = info }
+                    : request;
                 var latest = string.Empty;
-                await foreach (var piece in TranslateServiceStore.Translate(service, request, cancellationToken)
+                await foreach (var piece in TranslateServiceStore.Translate(service, serviceRequest, cancellationToken)
                                    .WithCancellation(cancellationToken))
                 {
                     latest = piece;
@@ -696,7 +836,8 @@ internal sealed class TranslateCoordinator
                 if (settings.TranslateHistoryEnabled)
                 {
                     TranslationHistory.Instance?.Add(
-                        request.Text, request.From?.Code(), request.To.Code(), latest, service.Name, settings.TranslateHistoryLimit);
+                        request.Text, (aiDetected?.Source ?? request.From)?.Code(), (aiDetected?.Target ?? request.To).Code(),
+                        latest, service.Name, settings.TranslateHistoryLimit);
                 }
 
                 return latest;
@@ -757,20 +898,38 @@ internal sealed class TranslateCoordinator
         SettingsService.Current.TranslateWordLookup,
         TranslateServiceStore.Instance?.Enabled.Any(service => TranslateKinds.IsDictionary(service.Kind)) == true);
 
-    /// <summary>按浮窗上选的源 / 目标（全局记住的）和检测结果定这次的请求；wordMode：单个词时让大模型按词典格式回答。</summary>
+    /// <summary>按浮窗上选的源 / 目标（全局记住的）定这次的请求；启用了 AI 服务且源为自动时纯走 AI 语种识别，跳过本地检测。</summary>
     private static (TranslateRequest Request, Lang? Detected, Lang? FixedSource, Lang? AbandonedTarget) PlanFor(
         string text, bool wordMode)
     {
         var settings = SettingsService.Current;
         var (first, second) = Langs.Pair(settings.TranslateFirstLanguage, settings.TranslateSecondLanguage);
-        // 拉丁字母的原文交给系统的语言识别（PLAN-v11 C8：法 / 德 / 西 / 葡 / 意不再一律认成英文）。
-        var detected = Langs.Detect(text, new[] { first, second }, LanguageRecognizer.Recognize);
         var chosenTarget = Langs.FromCode(settings.TranslateTarget);
         var fixedSource = Langs.FromCode(settings.TranslateSource);
-        var plan = Langs.Resolve(fixedSource, chosenTarget, detected, first, second);
         var isWord = wordMode && settings.TranslateWordLookup && WordLookup.IsWord(text);
-        return (new TranslateRequest(text, plan.From, plan.To, isWord), detected, fixedSource,
-            plan.FellBack ? chosenTarget : null);
+
+        // 纯 AI 模式：只要启用了 AI 服务且源语言为「自动检测」，彻底跳过本地正则/ELS 猜测，交由 AI 识别真实语种与方向
+        if (fixedSource is null && HasEnabledAiService)
+        {
+            var autoTarget = chosenTarget is null;
+            var initialTarget = chosenTarget ?? first;
+            var request = new TranslateRequest(
+                Text: text,
+                From: null,
+                To: initialTarget,
+                IsWord: isWord,
+                DetectLanguage: true,
+                AutoTarget: autoTarget,
+                FirstLanguage: first,
+                SecondLanguage: second);
+            return (request, null, null, null);
+        }
+
+        // 未启用 AI 服务或用户手动固定了源语言时走常规解析
+        var detected = Langs.Detect(text, new[] { first, second }, LanguageRecognizer.Recognize);
+        var plan = Langs.Resolve(fixedSource, chosenTarget, detected, first, second);
+        return (new TranslateRequest(text, plan.From, plan.To, isWord, FirstLanguage: first, SecondLanguage: second),
+            detected, fixedSource, plan.FellBack ? chosenTarget : null);
     }
 
     /// <summary>这个服务这次讲不讲解：大模型服务、打开了讲解、不是单词模式、一句外文译成第一语言（SentenceExplain.Applies）。</summary>
@@ -811,6 +970,7 @@ internal sealed class TranslateCoordinator
         if (TranslationHistory.Instance is { } history && history.Clears != _cacheClears)
         {
             Cache.Clear();
+            AiLangCache.Clear();
             _cacheClears = history.Clears;
         }
 
@@ -823,26 +983,67 @@ internal sealed class TranslateCoordinator
 
         var started = Environment.TickCount64;
         var latest = string.Empty;
+        var visionDone = false;
         try
         {
-            while (_request is { } whole && card.Covered < whole.Text.Length)
+            while (_request is { } whole && (card.Covered < whole.Text.Length || (whole.ImagePng is { Length: > 0 } && !visionDone)))
             {
+                var isVisionPass = whole.ImagePng is { Length: > 0 } && !visionDone;
                 var end = whole.Text.Length;
                 latest = string.Empty;
                 started = Environment.TickCount64;
+                AiDetectedLanguage? passDetected = null;
 
-                // 浮窗里的请求：接上这个服务的附加要求；打开了讲解、这次是一句外文译成第一语言时换成讲解（PLAN-v26 T3）
-                var request = whole with { Text = TranslateAppend.Pending(whole.Text, card.Covered), InPanel = true };
-                request = request with { Explains = card.Covered == 0 && Explains(card.Service, request) };
+                // 浮窗里的请求：接上这个服务的附加要求；打开了讲解、这次是一句外文译成第一语言时换成讲解
+                var request = isVisionPass
+                    ? whole with { InPanel = true }
+                    : whole with { Text = TranslateAppend.Pending(whole.Text, card.Covered), InPanel = true };
+                if (!isVisionPass)
+                {
+                    request = request with { Explains = card.Covered == 0 && Explains(card.Service, request) };
+                }
+
                 card.Explained = request.Explains;
-
-                // 5 分钟内同一个服务、同一次请求翻完过就直接给那一份（不模拟逐字出），写历史、自动复制照旧。
-                var key = CacheKey(card.Service, request);
-                if (!fresh && Cache.Text(key, CacheNow) is { } cached)
+                var key = isVisionPass ? string.Empty : CacheKey(card.Service, request);
+                if (!isVisionPass && !fresh && Cache.Text(key, CacheNow) is { } cached)
                 {
                     Log.Info($"translate.cached kind={card.Service.Kind}");
+                    if (AiLangCache.TryGetValue(key, out var cachedLang))
+                    {
+                        ApplyAiDetectedLanguage(cachedLang, request.AutoTarget);
+                    }
+
                     Settle(card, cached, end);
                     continue;
+                }
+
+                if (card.Service.Kind == TranslateKinds.Ai && (request.DetectLanguage || isVisionPass))
+                {
+                    var autoTarget = request.AutoTarget;
+                    request = request with
+                    {
+                        OnLanguageDetected = info =>
+                        {
+                            if (!Current())
+                            {
+                                return;
+                            }
+
+                            passDetected = info;
+                            ApplyAiDetectedLanguage(info, autoTarget);
+                        },
+                        OnVisionSourceRecognized = isVisionPass
+                            ? src =>
+                            {
+                                if (!Current())
+                                {
+                                    return;
+                                }
+
+                                ApplyVisionSource(src);
+                            }
+                            : null,
+                    };
                 }
 
                 // 前面有翻好的就让它一直摆着、新的接在后面出；没有才是骨架
@@ -885,8 +1086,15 @@ internal sealed class TranslateCoordinator
                         throw TranslateError.EmptyResult;
                     }
 
-                    Log.Info($"translate.done kind={card.Service.Kind} ms={Environment.TickCount64 - started} chars={latest.Length}");
-                    Cache.Store(latest, key, CacheNow);
+                    Log.Info($"translate.done kind={card.Service.Kind} vision={isVisionPass} ms={Environment.TickCount64 - started} chars={latest.Length}");
+                    if (!isVisionPass)
+                    {
+                        Cache.Store(latest, key, CacheNow);
+                        if (passDetected is not null)
+                        {
+                            AiLangCache[key] = passDetected;
+                        }
+                    }
                 }
                 catch (TranslateError error) when (error == TranslateError.Truncated && latest.Length > 0 && Current())
                 {
@@ -895,12 +1103,20 @@ internal sealed class TranslateCoordinator
                     card.Cut = true;
                 }
 
+                if (isVisionPass)
+                {
+                    visionDone = true;
+                    IsVisionPending = false;
+                    end = _request?.Text.Length ?? 0;
+                }
+
                 Settle(card, latest, end);
             }
 
             card.State = card.Cut ? CardState.Truncated : CardState.Done;
             card.Error = card.Cut ? TranslateError.Truncated : null;
             card.Text = card.Settled;
+            FinishPendingIndicatorsIfIdle();
             _streamTimer?.Stop();
             Changed?.Invoke();
         }
@@ -919,6 +1135,7 @@ internal sealed class TranslateCoordinator
             card.State = CardState.Failed;
             card.Text = card.Settled;
             card.Error = ex as TranslateError ?? new TranslateError(T("翻译失败，请重试"));
+            FinishPendingIndicatorsIfIdle();
             _streamTimer?.Stop();
             Changed?.Invoke();
         }
@@ -956,10 +1173,78 @@ internal sealed class TranslateCoordinator
     /// 短时缓存的键（PLAN-v29 T1）：服务的非密钥字段照同步的写法编成一行（改了模型、地址、附加要求、讲解开关、名字都对不上；密钥不在里面）+
     /// 附加请求参数（不进同步，另外接上）+ 这次的请求。
     /// </summary>
+    private void ApplyAiDetectedLanguage(AiDetectedLanguage info, bool autoTarget)
+    {
+        if (_aiLanguageAccepted)
+        {
+            return;
+        }
+
+        _aiLanguageAccepted = true;
+        Detected = info.Source;
+        DetectedRaw = info.SourceRaw;
+        IsDetectingLanguage = false;
+        if (autoTarget && info.Target is { } actualTarget)
+        {
+            Target = actualTarget;
+            if (_request is not null)
+            {
+                _request = _request with { From = info.Source, To = actualTarget };
+            }
+        }
+        else if (_request is not null)
+        {
+            _request = _request with { From = info.Source };
+        }
+
+        IsDetectingTarget = false;
+        Log.Info($"translate.ai-lang source={info.Source?.Code() ?? info.SourceRaw ?? "?"} target={Target?.Code() ?? "?"}");
+        Changed?.Invoke();
+    }
+
+    private void ApplyVisionSource(string src)
+    {
+        if (_visionSourceAccepted)
+        {
+            return;
+        }
+
+        _visionSourceAccepted = true;
+        IsVisionPending = false;
+        SourceText = src;
+        TranslatedSource = src.Trim();
+        _pendingImagePng = null;
+        if (_request is not null)
+        {
+            _request = _request with { Text = src, ImagePng = null };
+        }
+
+        if (SettingsService.Current.TranslateCopyRecognized && ClipboardWriter.WriteText(src))
+        {
+            ClipboardService.Instance?.MarkOwnWrite();
+        }
+
+        ClipboardService.Instance?.Store.RecordOwnText(src);
+        SourceRecognized?.Invoke(src);
+        Changed?.Invoke();
+    }
+
+    private void FinishPendingIndicatorsIfIdle()
+    {
+        if (!IsRunning)
+        {
+            IsDetectingLanguage = false;
+            IsDetectingTarget = false;
+            IsVisionPending = false;
+        }
+    }
+
     private static string CacheKey(TranslateServiceConfig service, TranslateRequest request)
         => TranslateCache.Key(
             ServiceSync.Service(new SyncService(service.Id, service.Kind, service.Name, service.Enabled, service.Model, service.BaseUrl,
-                service.Protocol, service.Region, service.UsesDeepLX, service.ExplainsSentences, service.ExtraPrompt)) + service.ExtraBody,
+                service.Protocol, service.Region, service.UsesDeepLX, service.ExplainsSentences, service.ExtraPrompt))
+            + service.ExtraBody
+            + $"|ai:{request.DetectLanguage}:{request.AutoTarget}:{request.FirstLanguage.Code()}:{request.SecondLanguage.Code()}",
             request.Text, request.From?.Code(), request.To.Code(), request.IsWord, request.Explains);
 
     /// <summary>缓存的钟：开机以来的毫秒（睡眠也走，同 mac ContinuousClock）。</summary>
@@ -976,7 +1261,7 @@ internal sealed class TranslateCoordinator
         _recordedPrimary = primary.Service.Id;
         var settings = SettingsService.Current;
         // 接过几段的只留整篇那一条（_entry）；关着历史、但收藏过的也跟到整篇
-        if (TranslationHistory.Instance is { } history &&
+        if (request.Text.Length > 0 && TranslationHistory.Instance is { } history &&
             (settings.TranslateHistoryEnabled || (_entry is { } kept && history.IsFavorite(kept))))
         {
             _entry = history.Add(

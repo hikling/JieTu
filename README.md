@@ -2,7 +2,7 @@
 
 轻量、克制、原生编译的 Windows 桌面效率工具 —— 专注 **截图 / OCR、剪贴板、翻译、录屏录音** 四项高频能力，零广告、无臃肿插件、免管理员权限一键安装。
 
-> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 直接下载单文件安装程序 `JieTu-1.0.0-windows-x64-setup.exe`。
+> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 直接下载单文件安装程序 `JieTu-1.1.0-windows-x64-setup.exe`。
 
 ---
 
@@ -15,9 +15,10 @@
 - **剪贴板历史**
   - 文本、图片与富文本历史记录，支持即时模糊搜索、快捷键粘贴、钉选置顶与粘贴队列
   - 后台图片 OCR 自动节流，截图或录屏期间自动暂停让路，低内存占用
-- **划词 & 截图翻译**
-  - 支持划词翻译、截图翻译、复制即译与多引擎对照
-  - 支持浮窗**增量翻译**与自定义 AI 服务的**附加请求参数**，密钥保存在 Windows 凭据管理器中
+- **划词 & 截图翻译（纯 AI 语种识别 + AI 识图）**
+  - 启用 AI 服务时彻底跳过本地弱规则猜语种，单次流式请求由 AI 精准识别任意国家语言并自动决定双向方向
+  - 截图翻译默认支持**纯 AI 识图直译**（兼容 OpenAI / Azure / Anthropic 视觉模型），不依赖 Windows OCR 语言包
+  - 支持划词翻译、复制即译、浮窗**增量翻译**与 AI **附加请求参数**，密钥安全存储在 Windows 凭据管理器中
 - **录屏 / 录音**
   - 区域与全屏录屏、系统音频 / 麦克风录制、顶部录制胶囊控制与快速剪辑压缩
 - **曜石石墨界面（Obsidian Graphite）**
@@ -29,7 +30,7 @@
 ## 系统要求与安装
 
 - **系统**：Windows 10 2004（Build 19041）及以上 / Windows 11（64 位 x64）
-- **安装**：下载 [JieTu-1.0.0-windows-x64-setup.exe](https://github.com/hikling/JieTu/releases/latest/download/JieTu-1.0.0-windows-x64-setup.exe) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式与干净卸载。
+- **安装**：下载 [JieTu-1.1.0-windows-x64-setup.exe](https://github.com/hikling/JieTu/releases/latest/download/JieTu-1.1.0-windows-x64-setup.exe) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式与干净卸载。
 - **技术栈**：.NET 10 Native AOT + Windows App SDK（WinUI 3）+ Win2D + Inno Setup 7（自包含运行时，无需预装 .NET 运行时）。
 
 ---
