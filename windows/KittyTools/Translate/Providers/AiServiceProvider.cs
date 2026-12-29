@@ -300,6 +300,154 @@ internal static class AiServiceProvider
         }
     }
 
+    /// <summary>
+    /// 纯 AI 识图原位盖图翻译：一次发图给支持视觉的 AI，返回真实国家语种 + 每个文字块的 0..1000 坐标与译文。
+    /// </summary>
+    public static async Task<AiOverlayResult> OverlayTranslateAsync(
+        TranslateServiceConfig service,
+        byte[] png,
+        int imageWidth,
+        int imageHeight,
+        Lang? fixedSource,
+        Lang target,
+        bool autoTarget,
+        Lang firstLanguage,
+        Lang secondLanguage,
+        CancellationToken cancellationToken)
+    {
+        var protocol = Protocol(service.Protocol);
+        var model = service.Model?.Trim() ?? string.Empty;
+        var key = TranslateServiceStore.Instance?.Secret(service) ?? string.Empty;
+        var url = AiEndpoint.Resolve(service.BaseUrl, protocol);
+        if (url is null || model.Length == 0)
+        {
+            throw TranslateError.Config(T("请先在设置里填写服务地址和模型"));
+        }
+
+        if (string.IsNullOrWhiteSpace(key) && !AiEndpoint.IsLocalNetwork(url))
+        {
+            throw TranslateError.Config(T("请先在设置里填写 API Key"));
+        }
+
+        var extra = ExtraBody.Read(service.ExtraBody).Fields;
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> tiers = ExtraBody.OwnsThinking(extra)
+            ? new[] { new Dictionary<string, object?>() }
+            : AiEndpoint.Tiers(url, protocol, model);
+
+        var system = AiOverlayProtocol.BuildOverlaySystemPrompt(
+            imageWidth, imageHeight, fixedSource, target, autoTarget, firstLanguage, secondLanguage, extraPrompt: null);
+        var base64 = Convert.ToBase64String(png);
+        var content = new JsonArray();
+        if (protocol == AiProtocol.Anthropic)
+        {
+            content.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "image",
+                ["source"] = new JsonObject
+                {
+                    ["type"] = "base64",
+                    ["media_type"] = "image/png",
+                    ["data"] = base64,
+                },
+            });
+            content.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = "Locate, transcribe, identify language, and translate every text block in this screenshot as JSON.",
+            });
+        }
+        else
+        {
+            content.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = "Locate, transcribe, identify language, and translate every text block in this screenshot as JSON.",
+            });
+            content.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "image_url",
+                ["image_url"] = new JsonObject
+                {
+                    ["url"] = "data:image/png;base64," + base64,
+                },
+            });
+        }
+
+        var conversation = new JsonArray { (JsonNode)new JsonObject { ["role"] = "user", ["content"] = content } };
+        IAsyncEnumerable<string> rawStream;
+        if (protocol == AiProtocol.Anthropic)
+        {
+            var body = new JsonObject
+            {
+                ["model"] = model,
+                ["system"] = system,
+                ["max_tokens"] = 4096,
+                ["stream"] = true,
+                ["messages"] = conversation,
+            };
+            var headers = new Dictionary<string, string>
+            {
+                ["x-api-key"] = key,
+                ["anthropic-version"] = "2023-06-01",
+            };
+            rawStream = AiStreamRunner.RunAsync(
+                url, headers, body, tiers, model,
+                AiStreamRunner.AnthropicDelta, cancellationToken, keepsMaxTokens: true, extra);
+        }
+        else
+        {
+            var body = new JsonObject
+            {
+                ["model"] = model,
+                ["stream"] = true,
+                ["messages"] = conversation,
+            };
+            ((JsonArray)body["messages"]!).Insert(0, new JsonObject { ["role"] = "system", ["content"] = system });
+            if (AiEndpoint.MaxTokens(url, protocol) is { } maxTokens && !ExtraBody.OwnsOutputLimit(extra, protocol))
+            {
+                body["max_tokens"] = maxTokens;
+            }
+
+            var headers = new Dictionary<string, string>();
+            if (protocol == AiProtocol.Azure)
+            {
+                headers["api-key"] = key;
+            }
+            else if (key.Length > 0)
+            {
+                headers["Authorization"] = $"Bearer {key}";
+            }
+
+            rawStream = AiStreamRunner.RunAsync(
+                url, headers, body, tiers, model,
+                AiStreamRunner.OpenAiDelta, cancellationToken, extra: extra);
+        }
+
+        var latest = string.Empty;
+        try
+        {
+            await foreach (var piece in rawStream.WithCancellation(cancellationToken))
+            {
+                latest = piece;
+            }
+        }
+        catch (TranslateError error) when (error == TranslateError.Truncated && latest.Length > 0)
+        {
+            // 部分截断仍尝试解析已完整返回的块
+        }
+        catch (TranslateError error) when (LooksLikeVisionUnsupported(error))
+        {
+            throw TranslateError.Config(T("当前 AI 模型不支持识图，请换支持视觉的模型或在设置中关闭「AI 识图」"));
+        }
+
+        if (AiOverlayProtocol.ParseOverlayResponse(latest) is { } parsed)
+        {
+            return parsed;
+        }
+
+        throw new TranslateError(T("AI 未能返回有效的图片文字位置，请重试或在浮窗里查看"));
+    }
+
     private static bool LooksLikeVisionUnsupported(TranslateError error)
     {
         if (error.Status is not (400 or 404 or 422))

@@ -255,9 +255,9 @@ internal sealed partial class Settings
     /// 截图翻译时把译文直接盖回截图上（PLAN-v16 S1，mac translateScreenshotOverlay，跟着导出导入）：截图翻译和截图工具栏的「翻译」
     /// 都留在截图页里、译文按原来的位置盖回图上。默认关：照旧在翻译浮窗里看（能对比几个服务、复制译文）。
     /// </summary>
-    public bool TranslateScreenshotOverlay { get; set; }
+    public bool TranslateScreenshotOverlay { get; set; } = true;
 
-    /// <summary>截图翻译优先使用 AI 识图直译（跳过本地 Windows OCR，支持任意国家语言，默认开）。</summary>
+    /// <summary>截图翻译优先使用 AI 识图（跳过本地 Windows OCR，支持任意国家语言与原位盖图，默认开）。</summary>
     public bool TranslateScreenshotAiVision { get; set; } = true;
 
     /// <summary>英文单词用真人发音（有道词典的录音；关掉或取不到时用系统声音，PLAN-v14 V8，键名同 mac translateWordRecording）。</summary>

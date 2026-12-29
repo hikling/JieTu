@@ -116,7 +116,7 @@ internal sealed partial class SelectionOverlayWindow
                 _translatedPatch = null;
             }
 
-            ShowTranslationCard(outcome.Leftovers, outcome.Translation, toggles: outcome.Image is not null);
+            ShowTranslationCard(outcome.Leftovers, outcome.Translation, toggles: outcome.Image is not null, outcome.DetectedLabel);
             message = SelectionChrome.TranslatedHint(outcome.Leftovers.Count, outcome.Image is not null);
             // 出了卡片读屏要知道（顶部提示只是看的）
             Announce(message);

@@ -32,7 +32,6 @@ internal sealed class ShellRuntime
     {
         var runtime = new ShellRuntime();
         Instance = runtime;
-        IdleReclaimer.Register(runtime.ReleaseSettingsIfHidden);
         runtime.Initialize();
         return runtime;
     }
@@ -113,6 +112,7 @@ internal sealed class ShellRuntime
 
         Log.Info("shell.ready");
         ShellLog.Start(dispatcher!);
+        AppUpdater.Start(dispatcher!);
         Theme.VerifyThemeResources();
 
         // 上次录到一半的文件（第四版闪退恢复）。
@@ -219,33 +219,20 @@ internal sealed class ShellRuntime
         _settingsWindow?.ShowSubpage(page, sub);
     }
 
-    /// <summary>空闲回收（G2）：设置窗藏着就真的关掉、丢掉引用；再开时重建。</summary>
-    private void ReleaseSettingsIfHidden()
-    {
-        if (_settingsWindow is { IsClosed: false } window && !window.AppWindow.IsVisible)
-        {
-            _settingsWindow = null;
-            window.Release();
-            Log.Info("settings.released");
-        }
-    }
-
     public void ShowShortcutsSheet()
     {
         ShowSettings(welcome: false, "hotkeys");
         _settingsWindow?.ShowShortcutsSheet();
     }
 
-    /// <summary>关掉设置窗（内存探针、自动更新重启前用）。</summary>
+    /// <summary>隐藏设置窗（自动更新重启前用）；常驻内存避免下次打开卡顿。</summary>
     public void CloseSettings()
     {
         try
         {
-            // 同用户点 ×：藏起来，空闲两分钟后真的放掉（PLAN-v26 G2；以前 R34 移到屏幕外一直留着，关掉两分钟后还多约 10 MB）
             if (_settingsWindow is { } window)
             {
                 window.AppWindow.Hide();
-                IdleReclaimer.Schedule();
             }
         }
         catch

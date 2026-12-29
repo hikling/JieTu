@@ -41,10 +41,11 @@ internal static class SettingsUi
     {
         // top：名字贴上沿、和控件的上边对齐（缩略图那种高的控件，mac ThumbnailRow）；别的行竖向居中
         var text = new StackPanel { Spacing = 2, VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Center, Name = CardTextName };
-        // mac 分组表单的行名是常规字重（PLAN-v44：原来半粗是 Windows 设置卡的样子）
         var heading = new TextBlock
         {
             Text = title,
+            FontSize = 14,
+            FontWeight = FontWeights.Medium,
             TextWrapping = TextWrapping.Wrap,
             // 名字空着：只有一句说明的行（mac 登录项要用户允许的那一行）
             Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed,
@@ -117,13 +118,13 @@ internal static class SettingsUi
             row.Children.Add(chevron);
         }
 
-        // Plan B 曜石石墨分组表单行：适度呼吸感，纯白 / 深石墨卡面
+        // Plan B 曜石石墨分组表单行：舒适的呼吸感与点击目标，纯白 / 深石墨卡面
         var card = new Border
         {
             Style = Theme.Style("Kitty.CardStyle"),
             Child = row,
-            Padding = new Thickness(14, 9, 14, 9),
-            MinHeight = 40,
+            Padding = new Thickness(16, 12, 16, 12),
+            MinHeight = 48,
             Background = BoxBackground(),
         };
         if (about is not null)
@@ -893,8 +894,8 @@ internal static class SettingsUi
     public static UIElement Section(string title, string? subtitle = null, string? info = null, FrameworkElement? trailing = null)
     {
         // 透明底：整条宽都收指针（ⓘ 停上去才露）
-        var panel = new StackPanel { Spacing = 2, Margin = new Thickness(12, 12, 12, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        var heading = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+        var panel = new StackPanel { Spacing = 2, Margin = new Thickness(4, 18, 4, 4), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        var heading = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 12, Foreground = Theme.SecondaryText(), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         FrameworkElement line = heading;
         if (info is not null)

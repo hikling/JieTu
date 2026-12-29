@@ -181,8 +181,8 @@ internal sealed partial class ScreenshotSession
         var windows = WindowList.Capture();
         // 悬停识别元素（PLAN-v20 E1）：每次框选重新问（窗口里的东西会变）
         ElementFinder.Reset();
-        // 增量翻译亮着或开启纯 AI 识图截图翻译时，直接进翻译浮窗，不走本地 OCR 盖回原图
-        var overlays = mode == ScreenshotMode.Translate && SettingsService.Current.TranslateScreenshotOverlay && !TranslateHost.IsIncremental && !UsesAiVisionScreenshotTranslate();
+        // 开启「盖回原图」时直接在截图遮罩原位翻译（含纯 AI 识图原位盖图），仅增量翻译亮着时进浮窗
+        var overlays = mode == ScreenshotMode.Translate && SettingsService.Current.TranslateScreenshotOverlay && !TranslateHost.IsIncremental;
         var session = new ScreenshotSession(overlays ? ScreenshotMode.Capture : mode, screens, windows)
         {
             _sourceName = source,
@@ -1249,9 +1249,8 @@ internal sealed partial class ScreenshotSession
             return;
         }
 
-        // 开着「把译文直接盖回截图上」且未走纯 AI 识图：留在截图页里就地翻；否则交给翻译浮窗
+        // 开着「把译文直接盖回截图上」：留在截图页里原位盖图翻译（自动使用纯 AI 识图）；关着走翻译浮窗
         if (SettingsService.Current.TranslateScreenshotOverlay &&
-            !UsesAiVisionScreenshotTranslate() &&
             _overlays.FirstOrDefault(item => item.Screen == screen) is { } overlay)
         {
             overlay.TranslateInPlace();

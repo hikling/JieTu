@@ -24,20 +24,19 @@ namespace KittyTools;
 
 internal sealed partial class SettingsWindow
 {
-    /// <summary>侧栏宽（mac navigationSplitViewColumnWidth ideal 190，Windows 的字大一号多给 10）；能拖的范围同样 +10（mac 170–240）。</summary>
-    private const double SidebarWidth = 200;
+    private const double SidebarWidth = 216;
 
-    private const double SidebarMinWidth = 180;
+    private const double SidebarMinWidth = 190;
 
-    private const double SidebarMaxWidth = 250;
+    private const double SidebarMaxWidth = 260;
 
-    /// <summary>顶上那一条（拖动窗口 + 工具栏）：同 Windows 的高标题栏，系统的三个钮也是这么高。</summary>
-    private const double ToolbarHeight = 48;
+    /// <summary>顶上那一条（拖动窗口 + 工具栏）：舒展的 52 高标题栏。</summary>
+    private const double ToolbarHeight = 52;
 
-    /// <summary>侧栏一页一行：行（按钮）、里面那块选中底、色块、页名、新功能的小圆点、页名（翻过的）。</summary>
+    /// <summary>侧栏一页一行：行（按钮）、里面那块选中底、单色图标、页名、新功能标记、更新圆点、页名（翻过的）。</summary>
     private readonly Dictionary<string, SidebarRow> _pageItems = new();
 
-    private sealed record SidebarRow(Button Button, Border Highlight, FrameworkElement Tile, TextBlock Label, FrameworkElement Dot, string Title);
+    private sealed record SidebarRow(Button Button, Border Highlight, FontIcon Icon, TextBlock Label, FrameworkElement Dot, FrameworkElement UpdateDot, string Title);
 
     /// <summary>侧栏的行都排在这里（搜索结果、组标题、页）。</summary>
     private StackPanel _sidebarRows = null!;
@@ -103,8 +102,8 @@ internal sealed partial class SettingsWindow
         _back.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         _toolbarTitle = new TextBlock
         {
-            FontSize = 14,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 18,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
@@ -119,6 +118,14 @@ internal sealed partial class SettingsWindow
         _form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _form.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _form.Children.Add(_toolbar);
+        _toolbarDivider = new Border
+        {
+            Height = 1,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0)),
+            IsHitTestVisible = false,
+        };
+        _form.Children.Add(_toolbarDivider);
         Grid.SetRow(_pinned, 1);
         _form.Children.Add(_pinned);
         Grid.SetRow(_scroll, 2);
@@ -140,43 +147,62 @@ internal sealed partial class SettingsWindow
         sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // 顶部品牌标识（不拦截点击，整条 48px 标题栏照常可拖动窗口）
-        var brandHeader = new StackPanel
+        // 顶部品牌标识（不拦截点击，整条 52px 标题栏照常可拖动窗口）
+        var brandHeader = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(14, 0, 10, 0),
+            Margin = new Thickness(16, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
-        var brandIcon = AppIconImage(20);
+        brandHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        brandHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        brandHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var brandLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        var brandIcon = AppIconImage(22);
         brandIcon.VerticalAlignment = VerticalAlignment.Center;
-        brandHeader.Children.Add(brandIcon);
-        brandHeader.Children.Add(new TextBlock
+        brandLeft.Children.Add(brandIcon);
+        brandLeft.Children.Add(new TextBlock
         {
             Text = "JieTu",
-            FontSize = 14,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            CharacterSpacing = 20,
+            FontSize = 15,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            CharacterSpacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
         });
+        brandHeader.Children.Add(brandLeft);
+        var verBadge = new Border
+        {
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(7, 2, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Theme.Brush("Kitty.Fill.Control", Theme.Argb(16, 24, 24, 27)),
+            Child = new TextBlock
+            {
+                Text = "v" + AppUpdater.CurrentVersion,
+                FontSize = 10.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                Foreground = Theme.SecondaryText(),
+            },
+        };
+        Grid.SetColumn(verBadge, 2);
+        brandHeader.Children.Add(verBadge);
         sidebar.Children.Add(brandHeader);
 
-        var searchBox = new Grid { Margin = new Thickness(10, 0, 10, 10) };
-        _search.Padding = new Thickness(30, 6, 8, 6);
+        var searchBox = new Grid { Margin = new Thickness(12, 0, 12, 12) };
+        _search.Padding = new Thickness(32, 7, 10, 7);
         _search.CornerRadius = new CornerRadius(8);
-        _search.MinHeight = 32;
-        // 指上去、拿焦点时底色不变、不描边（mac 侧栏的搜索框是一块浅灰的圆角）：Kitty.InputStyle 之外再把模板里这几种状态的底和线换掉
-        var inputFill = Theme.Brush("Kitty.Input", Theme.Argb(11, 0, 0, 0));
-        var noLine = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _search.MinHeight = 34;
+        var inputFill = Theme.Brush("Kitty.Input", Theme.Argb(14, 0, 0, 0));
+        var inputLine = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0));
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" })
         {
             _search.Resources[key] = inputFill;
         }
 
+        _search.BorderThickness = new Thickness(1);
         foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush" })
         {
-            _search.Resources[key] = noLine;
+            _search.Resources[key] = inputLine;
         }
 
         searchBox.Children.Add(_search);
@@ -187,12 +213,12 @@ internal sealed partial class SettingsWindow
             Foreground = Theme.TertiaryText(),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 0, 0),
+            Margin = new Thickness(11, 0, 0, 0),
             IsHitTestVisible = false,
         });
         Grid.SetRow(searchBox, 1);
         sidebar.Children.Add(searchBox);
-        _sidebarRows = new StackPanel { Spacing = 2, Padding = new Thickness(0, 0, 0, 12) };
+        _sidebarRows = new StackPanel { Spacing = 3, Padding = new Thickness(0, 0, 0, 14) };
         _sidebarRows.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnSidebarKeyDown), handledEventsToo: false);
         // 侧栏只占一个 Tab 停点（同 mac 的 List）：拿到焦点的那一行是停点，换行靠 ↑↓（PLAN-v44 复查 B3）
         _sidebarRows.GotFocus += (_, args) => UpdateSidebarTabStops(args.OriginalSource as Button);
@@ -254,16 +280,6 @@ internal sealed partial class SettingsWindow
         Grid.SetColumnSpan(drag, 2);
 
         var shell = new Grid { RequestedTheme = Theme.ElementTheme, Background = PageBackground() };
-        // 开关、下拉框、输入框照 mac 的小号控件（.controlSize(.small)）：合并 WinUI 自带的紧凑密度（PLAN-v44 复查外壳 4）。
-        // 开关的大小是模板写死的 40 × 20、紧凑密度不改它，留着（MAC-DIFF：再缩点按目标就不到 Windows 的下限）
-        try
-        {
-            shell.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("ms-appx:///Microsoft.UI.Xaml/DensityStyles/Compact.xaml") });
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"settings.compact-density {ex.GetType().Name}");
-        }
 
         _sidebarColumn = new ColumnDefinition { Width = new GridLength(SidebarWidth) };
         shell.ColumnDefinitions.Add(_sidebarColumn);
@@ -367,14 +383,18 @@ internal sealed partial class SettingsWindow
 
     private Border _divider = null!;
 
+    private Border _toolbarDivider = null!;
+
     /// <summary>
-    /// 换了外观（深浅色）：右边一栏的底、发丝线、侧栏每一行（色块的家族色分深浅两档）重新取色。设置里用的画刷是按当时的深浅色取的定色，
+    /// 换了外观（深浅色）：右边一栏的底、发丝线、侧栏每一行重新取色。设置里用的画刷是按当时的深浅色取的定色，
     /// 不会自己跟着变（Theme.Brush 的说明）。
     /// </summary>
     private void RepaintShell()
     {
         _form.Background = SettingsUi.FormBackground();
-        _divider.Background = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0));
+        var hairline = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0));
+        _divider.Background = hairline;
+        _toolbarDivider.Background = hairline;
         foreach (var (tag, _, glyph) in Pages)
         {
             _pageItems[tag] = MakeSidebarRow(tag, glyph);
@@ -474,56 +494,74 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>侧栏的一页（建一次，重排时挪来挪去）。</summary>
+    /// <summary>侧栏的一页（曜石石墨单色图标导航行，选中反色胶囊高亮）。</summary>
     private SidebarRow MakeSidebarRow(string tag, string glyph)
     {
         var title = PageTitle(tag);
-        var tile = tag == "about" ? AppIconImage(20) : (FrameworkElement)KindTile.Create(FamilyForPage(tag), glyph, 20);
-        tile.VerticalAlignment = VerticalAlignment.Center;
+        var icon = new FontIcon
+        {
+            Glyph = tag == "about" ? Glyphs.Info : glyph,
+            FontSize = 15,
+            Width = 18,
+            Foreground = Theme.SecondaryText(),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
         var label = new TextBlock
         {
             Text = title,
-            FontSize = 14,
+            FontSize = 13.5,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
         };
-        // 行尾的「新」（mac 侧栏行的 badge：强调色的字，选中那一行上换成强调色上的字）
         var dot = new TextBlock
         {
             Text = WhatsNew.Label,
-            FontSize = 12,
+            FontSize = 11.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Theme.AccentTextColor),
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
         };
-        var line = new Grid { ColumnSpacing = 8 };
+        var updateDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            Fill = new SolidColorBrush(Theme.Value(0x059669, 0x34D399)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        trailing.Children.Add(dot);
+        trailing.Children.Add(updateDot);
+
+        var line = new Grid { ColumnSpacing = 10 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.Children.Add(tile);
+        line.Children.Add(icon);
         Grid.SetColumn(label, 1);
         line.Children.Add(label);
-        Grid.SetColumn(dot, 2);
-        line.Children.Add(dot);
-        // 选中块（Plan B 曜石石墨：更舒展的 32 高圆角导航胶囊 + 轻悬停反馈）
-        var highlight = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 0, 10, 0), Child = line, Height = 32 };
+        Grid.SetColumn(trailing, 2);
+        line.Children.Add(trailing);
+
+        var highlight = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 0, 11, 0), Child = line, Height = 36 };
         var button = new Button
         {
             Content = highlight,
             Padding = new Thickness(0),
-            Margin = new Thickness(10, 0, 10, 0),
+            Margin = new Thickness(12, 0, 12, 0),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(8),
             Tag = tag,
         };
         SettingsUi.Plain(button,
             Theme.Brush("Kitty.Fill.Hover", Theme.Argb(11, 24, 24, 27)),
             Theme.Brush("Kitty.Fill.Selected", Theme.Argb(22, 24, 24, 27)));
-        var row = new SidebarRow(button, highlight, tile, label, dot, title);
+        var row = new SidebarRow(button, highlight, icon, label, dot, updateDot, title);
         button.Click += (_, _) => SelectPage(tag);
         return row;
     }
@@ -532,23 +570,27 @@ internal sealed partial class SettingsWindow
     private string SelectedSidebarPage => SettingsSidebar.SidebarPage(_pick.Shown);
 
     /// <summary>
-    /// 一行的底和字：选中 + 窗口在前台 = 强调色填充 + 强调色上的字；选中 + 在后台 = 中性浅灰；指上去不铺底（同 mac 侧栏，PLAN-v44 复查外壳 2）。
-    /// 高对比度时强调色用系统的高亮色 / 高亮字色（B4）。
+    /// 一行的底和字：选中 + 窗口在前台 = 强调色填充 + 强调色上的字；选中 + 在后台 = 中性浅灰。
     /// </summary>
     private void PaintRow(SidebarRow row)
     {
-        var selected = string.Equals(row.Button.Tag as string, SelectedSidebarPage, StringComparison.Ordinal);
+        var tag = row.Button.Tag as string;
+        var selected = string.Equals(tag, SelectedSidebarPage, StringComparison.Ordinal);
         var emphasized = selected && _active;
         row.Highlight.Background = emphasized
             ? AccentFill()
             : selected
                 ? Theme.Brush("Kitty.Fill.Selected", Theme.Argb(18, 0, 0, 0))
                 : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        row.Icon.Foreground = emphasized ? OnAccentInk() : Theme.SecondaryText();
         row.Label.Foreground = emphasized ? OnAccentInk() : Theme.PrimaryText();
+        row.Label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
         if (row.Dot is TextBlock badge)
         {
             badge.Foreground = emphasized ? OnAccentInk() : new SolidColorBrush(Theme.AccentTextColor);
         }
+
+        row.UpdateDot.Visibility = tag == "about" && AppUpdater.Latest is not null ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(row.Button, selected ? T("已选中") : string.Empty);
     }
 
@@ -616,7 +658,7 @@ internal sealed partial class SettingsWindow
                 foreach (var page in group.Pages)
                 {
                     var row = _pageItems[page];
-                    row.Tile.Opacity = group.IsOff ? SettingsUi.DisabledOpacity : 1;
+                    row.Icon.Opacity = group.IsOff ? SettingsUi.DisabledOpacity : 1;
                     row.Dot.Visibility = marked.Contains(page) ? Visibility.Visible : Visibility.Collapsed;
                     var spoken = group.IsOff ? T("{0}，已关闭", row.Title) : row.Title;
                     AutomationProperties.SetName(row.Button, marked.Contains(page) ? T("{0}，{1}", spoken, WhatsNew.Spoken) : spoken);

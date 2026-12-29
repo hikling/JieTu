@@ -39,7 +39,11 @@ internal sealed partial class SelectionOverlayWindow
     /// 翻完挂的译文卡片（截图自检也直接调）：宽同选区、夹在 240–420，高最多到屏幕的四成；放在工具栏的另一侧，从靠选区的那条边长出来。
     /// 译文和放不下的段都没有就什么都不做。toggles：图上画了译文、能换回原文看。
     /// </summary>
-    private void ShowTranslationCard(IReadOnlyList<(string Source, string Translation)> leftovers, string translation, bool toggles)
+    private void ShowTranslationCard(
+        IReadOnlyList<(string Source, string Translation)> leftovers,
+        string translation,
+        bool toggles,
+        string? detectedLabel = null)
     {
         CloseTranslationCard();
         var text = translation.Length == 0 ? string.Join("\n\n", leftovers.Select(item => item.Translation)) : translation;
@@ -57,7 +61,8 @@ internal sealed partial class SelectionOverlayWindow
         var inner = width - 2 * pad;
         // 卡片的两圈描边算在 pad 里
         var edge = pad - 0.5 - Theme.Shot.HudStrokeWidth;
-        var title = SelectionChrome.CardTitle(leftovers.Count);
+        var baseTitle = SelectionChrome.CardTitle(leftovers.Count);
+        var title = string.IsNullOrWhiteSpace(detectedLabel) ? baseTitle : $"{detectedLabel} · {baseTitle}";
 
         var header = new Grid { Height = 24 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

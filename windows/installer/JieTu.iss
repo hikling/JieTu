@@ -84,6 +84,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\JieTu.exe"; Description: "现在打开 JieTu"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\JieTu.exe"; Flags: nowait; Check: ShouldAutoLaunchSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -282,6 +283,11 @@ end;
 function ShouldCreateDesktopIcon: Boolean;
 begin
   Result := (not IsUpdate) and DesktopBox.Checked;
+end;
+
+function ShouldAutoLaunchSilent: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:launch|0}') = '1');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

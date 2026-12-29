@@ -47,7 +47,11 @@ internal static class ScreenshotTranslator
     /// PrefersPanel：只认出一个词，没翻，这一次改走翻译浮窗看词典释义（PLAN-v49，mac f1cd7768）。
     /// </summary>
     internal sealed record Outcome(
-        byte[]? Image, IReadOnlyList<(string Source, string Translation)> Leftovers, string Translation, bool PrefersPanel = false);
+        byte[]? Image,
+        IReadOnlyList<(string Source, string Translation)> Leftovers,
+        string Translation,
+        bool PrefersPanel = false,
+        string? DetectedLabel = null);
 
     /// <summary>
     /// 选区（BGRA，宽 × 高）→ 贴了译文的同尺寸 BGRA 和放不下的段。pixelsPerPoint：冻结帧每 DIP 几个像素（字号下限 10 pt 按它换成像素）。
@@ -59,6 +63,12 @@ internal static class ScreenshotTranslator
         byte[] bgra, int width, int height, double pixelsPerPoint, Action<int, int> progress, CancellationToken cancellationToken,
         bool records = true, Func<string, bool>? prefersPanel = null)
     {
+        // 纯 AI 识图原位覆盖：跳过本地 Windows OCR，直接由 AI 识别任意国家语言并返回每个文字块位置与译文
+        if (SettingsService.Current.TranslateScreenshotAiVision && TranslateCoordinator.HasEnabledAiService)
+        {
+            return await TranslateWithAiVisionAsync(bgra, width, height, pixelsPerPoint, cancellationToken, records);
+        }
+
         if (!OcrService.HasEngine)
         {
             throw new Failure(FailureKind.NoEngine, T("没装可用的识字组件"));
@@ -119,6 +129,115 @@ internal static class ScreenshotTranslator
         }
 
         return new Outcome(image, leftovers.Select(index => (segments[index].Text, translations[index].Trim())).ToList(), all);
+    }
+
+    /// <summary>
+    /// 纯 AI 识图原位盖图：BGRA → PNG（≤1600px）→ AI Vision JSON（语种 + 归一化块坐标 + 译文）→ 像素墨迹贴合 → Win2D 盖回原图。
+    /// </summary>
+    private static async Task<Outcome> TranslateWithAiVisionAsync(
+        byte[] bgra, int width, int height, double pixelsPerPoint, CancellationToken cancellationToken, bool records)
+    {
+        var aiServices = TranslateCoordinator.ReplaceServices()
+            .Where(service => service.Kind == TranslateKinds.Ai)
+            .ToList();
+        if (aiServices.Count == 0)
+        {
+            throw new Failure(FailureKind.NoService, T("请先在设置 › 翻译里启用一个 AI 服务"));
+        }
+
+        var png = await ImageCodec.BgraToPngAsync(width, height, bgra);
+        if (png is null)
+        {
+            throw new Failure(FailureKind.Compose, T("合成失败"));
+        }
+
+        var scaled = await ImageCodec.ScaledPngAsync(png, 1600) ?? png;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var settings = SettingsService.Current;
+        var (first, second) = Langs.Pair(settings.TranslateFirstLanguage, settings.TranslateSecondLanguage);
+        var fixedSource = Langs.FromCode(settings.TranslateSource);
+        var chosenTarget = Langs.FromCode(settings.TranslateTarget);
+        var autoTarget = chosenTarget is null || chosenTarget == fixedSource;
+        var target = autoTarget
+            ? (fixedSource?.SameLanguage(first) == true ? second : first)
+            : chosenTarget!.Value;
+
+        AiOverlayResult? result = null;
+        TranslateServiceConfig? usedService = null;
+        Exception? lastFailure = null;
+        foreach (var service in aiServices)
+        {
+            try
+            {
+                result = await AiServiceProvider.OverlayTranslateAsync(
+                    service, scaled, width, height, fixedSource, target, autoTarget, first, second, cancellationToken);
+                usedService = service;
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warn($"screenshot.ai-overlay-next model={service.Model} error={(ex as TranslateError)?.Kind.ToString() ?? ex.GetType().Name}");
+                lastFailure = ex;
+            }
+        }
+
+        if (result is null)
+        {
+            throw lastFailure ?? new TranslateError(T("翻译失败"));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (result.Blocks.Count == 0)
+        {
+            throw new Failure(FailureKind.NoText, T("没有识别到文字"));
+        }
+
+        var combinedSource = string.Join("\n\n", result.Blocks.Select(block => block.Source).Where(s => s.Length > 0));
+        if (records && combinedSource.Length > 0)
+        {
+            if (settings.TranslateCopyRecognized && ClipboardWriter.WriteText(combinedSource))
+            {
+                ClipboardService.Instance?.MarkOwnWrite();
+            }
+
+            ClipboardService.Instance?.Store.RecordOwnText(combinedSource);
+        }
+
+        var mapped = await Task.Run(() => AiOverlayProtocol.BuildSegments(result, new OverlayPixels(bgra, width, height, width * 4)), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var segments = mapped.Select(item => item.Segment).ToList();
+        var translations = mapped.Select(item => item.Translation).ToList();
+        var all = string.Join("\n\n", result.Blocks.Select(block => block.Translation).Where(t => t.Length > 0));
+
+        if (settings.TranslateHistoryEnabled && combinedSource.Length > 0 && all.Length > 0 && usedService is not null)
+        {
+            var actualTarget = result.Detected?.Target ?? target;
+            TranslationHistory.Instance?.Add(
+                combinedSource, (result.Detected?.Source ?? fixedSource)?.Code(), actualTarget.Code(),
+                all, usedService.Name, settings.TranslateHistoryLimit);
+        }
+
+        byte[]? image = null;
+        var leftovers = new List<(string Source, string Translation)>();
+        if (segments.Count > 0)
+        {
+            var (rendered, leftoverIndices) = await Task.Run(() => Render(bgra, width, height, segments, translations, pixelsPerPoint), cancellationToken);
+            image = rendered;
+            leftovers.AddRange(leftoverIndices.Select(index => (segments[index].Text, translations[index].Trim())));
+        }
+        else
+        {
+            leftovers.AddRange(result.Blocks.Select(block => (block.Source, block.Translation)));
+        }
+
+        var srcLabel = (fixedSource ?? result.Detected?.Source)?.ShortTitle() ?? result.Detected?.DisplaySourceTitle();
+        var dstLabel = (result.Detected?.Target ?? target).ShortTitle();
+        var detectedLabel = srcLabel is { Length: > 0 } ? $"{srcLabel} → {dstLabel}" : null;
+
+        Log.Info($"screenshot.ai-overlay-done blocks={result.Blocks.Count} drew={image is not null} leftovers={leftovers.Count} lang={result.Detected?.Source?.Code() ?? result.Detected?.SourceRaw ?? "?"}->{result.Detected?.Target?.Code() ?? target.Code()}");
+        return new Outcome(image, leftovers, all, PrefersPanel: false, DetectedLabel: detectedLabel);
     }
 
     /// <summary>

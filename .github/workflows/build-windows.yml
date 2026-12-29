@@ -94,7 +94,7 @@ jobs:
           }
           Write-Host "Using ISCC: $iscc"
 
-          $version = "1.1.0"
+          $version = "1.2.0"
           $stageDir = (Resolve-Path "dist/JieTu").Path
           New-Item -ItemType Directory -Force artifacts | Out-Null
           $outDir = (Resolve-Path "artifacts").Path
@@ -111,8 +111,8 @@ jobs:
       - name: Upload Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JieTu-1.1.0-windows-x64-setup
-          path: artifacts/JieTu-1.1.0-windows-x64-setup.exe
+          name: JieTu-1.2.0-windows-x64-setup
+          path: artifacts/JieTu-1.2.0-windows-x64-setup.exe
           retention-days: 30
 
       - name: Publish Release Asset
@@ -120,28 +120,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.1.0"
-          $setup = "artifacts/JieTu-1.1.0-windows-x64-setup.exe"
+          $tag = "v1.2.0"
+          $setup = "artifacts/JieTu-1.2.0-windows-x64-setup.exe"
           $notes = @"
-          ### JieTu v1.1.0（Windows x64 安装版）
+          ### JieTu v1.2.0（Windows x64 安装版）
 
-          本次更新全面升级为 **纯 AI 语种自动识别与 AI 识图翻译**，彻底解决外语短词被误判为英语、以及 Windows 本地缺少多语种 OCR 包导致的截图翻译乱码问题。
+          本次为里程碑式体验大更新：**纯 AI 截图原位盖图翻译**、**全新曜石石墨快捷控制台**、**零卡顿设置中心**，以及**应用内一键自动更新**（装完本版后，未来升级再也不用手动来 GitHub 下载）。
 
-          **v1.1.0 重点更新：**
-          - **纯 AI 自动识别全球语种**：启用 AI 服务且源语言为「自动检测」时，完全跳过本地正则/ELS 猜测，单次流式请求由 AI 精准识别任意国家语言并自动决定双向翻译方向，实时刷新浮窗顶栏语种胶囊、朗读语音与历史记录
-          - **纯 AI 识图直译（默认开启）**：截图翻译直接将选区图片发给支持视觉的 AI 模型（兼容 OpenAI / Azure / Anthropic），跳过系统本地 OCR，一键识别并翻译日/韩/俄/泰/阿/法/德等任意语种，同时自动回填原文框
-          - **保留完整稳定性与曜石石墨 UI**：含 Win10 闪退修复、亮银取景框图标、旧数据平滑迁移与单文件安装程序
+          **v1.2.0 重点更新：**
+          - **纯 AI 原位盖回原图翻译（默认开启）**：截图翻译直接由视觉 AI 识别任意国家语言并定位每个文字块坐标，结合像素墨迹微调把译文精准盖在原文上方；零本地 Windows OCR 依赖，支持日/韩/俄/泰/阿/欧语全语种，并支持一键切回原文对照、钉图或保存
+          - **全新 JieTu 快捷控制台**：彻底告别双击图标弹出的简陋亚克力方格，重制为实底曜石石墨控制台（品牌顶栏 + 2×2 核心 Bento 卡片 + 快捷键帽 + 快捷工具区 + 实时状态与更新底栏）
+          - **设置界面重塑 & 彻底告别卡顿**：移除 WinUI 紧凑挤压样式、统一单色侧栏导航图标、700px 居中阅读列宽与舒展卡片；移除人为 16ms 切换延迟与分批闪烁，启用 7 大核心页全内存常驻缓存，实现 0ms 瞬切与秒开
+          - **应用内一键自动更新**：支持启动静默检测 GitHub Releases 新版本（可在「设置 › 通用」开关），在「设置 › 关于」一键查看进度、校验安装包、静默覆盖升级并在完成后自动重启 JieTu
 
           **安装方式：**
-          下载下方单文件安装程序 `JieTu-1.1.0-windows-x64-setup.exe`，双击直接覆盖升级（自动保留现有设置与历史数据）。
+          下载下方单文件安装程序 `JieTu-1.2.0-windows-x64-setup.exe`，双击直接覆盖升级（自动保留所有设置与历史数据）。
           "@ -replace '(?m)^          ', ''
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup --clobber --repo ${{ github.repository }}
-            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.1.0 (Windows x64)" --notes $notes
+            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.2.0 (Windows x64)" --notes $notes
           } else {
             gh release create $tag $setup `
               --repo ${{ github.repository }} `
-              --title "JieTu v1.1.0 (Windows x64)" `
+              --title "JieTu v1.2.0 (Windows x64)" `
               --notes $notes
           }

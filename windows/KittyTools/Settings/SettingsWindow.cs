@@ -124,6 +124,7 @@ internal sealed partial class SettingsWindow : Window
         ["general"] = new[]
         {
             "外观", "浅色", "深色", "暗黑", "主题", "跟随系统", "强调色", "主题色", "颜色", "开机", "登录", "自启", "启动", "权限", "麦克风",
+            "更新", "自动更新", "新版本", "升级",
             "隐私", "导出", "导入", "备份", "恢复", "迁移", "换电脑", "配置", "功能", "模块", "关闭", "停用", "启用", "不用",
             "数据", "数据目录", "目录", "文件夹", "卸载", "移除",
             "动效", "动画", "挤压", "弹开", "关闭动态效果",
@@ -159,23 +160,30 @@ internal sealed partial class SettingsWindow : Window
         {
             "快捷键", "热键", "冲突", "录制", "恢复默认", "速查", "按键", "钉图", "停用", "游戏", "全屏", "截图时", "工具栏", "连按", "双击", "屏蔽", "不响应",
         },
-        ["about"] = new[] { "版本", "日志", "诊断", "欢迎", "引导", "JieTu" },
+        ["about"] = new[] { "版本", "更新", "自动更新", "新版本", "升级", "下载", "日志", "诊断", "欢迎", "引导", "JieTu" },
     };
+
+    private Border? _updateCardHost;
 
     public SettingsWindow()
     {
         Title = T("{0} 设置", Paths.ProductName);
         _page = new PageForm();
         _content = _page.Content;
-        // 表单那一栏：左右 20（mac 分组表单的边距；右边让出滚动条那一截）
+        // 表单那一栏：左右 24（超宽屏下由 PageForm.Content MaxWidth=700 自动居中留白）
         _scroll = new ScrollViewer
         {
             Content = _content,
-            Padding = new Thickness(20, 10, 12, 28),
+            Padding = new Thickness(24, 14, 16, 28),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        // 页头的边距同 mac pageHeaderInsets（左右 20、上 14、下 2）
-        _pinned = new StackPanel { Padding = new Thickness(20, 14, 20, 2) };
+        // 页头与表单保持一致的 700 DIP 居中列宽
+        _pinned = new StackPanel
+        {
+            Padding = new Thickness(24, 14, 24, 2),
+            MaxWidth = 748,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
 
         // 侧栏顶上「搜索设置」（mac .searchable(placement: .sidebar)）：按页名和每页的关键词筛侧栏，最上面列对上的设置项。
         // 套无边框输入框的样子（PLAN-v7：不要 Fluent 的描边和聚焦时底部那道强调线；PLAN-v44 复查外壳 7）
@@ -225,15 +233,14 @@ internal sealed partial class SettingsWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _hwnd = (Windows.Win32.Foundation.HWND)hwnd;
         var scale = PInvoke.GetDpiForWindow(_hwnd) / 96.0;
-        // 默认大小同 mac（780 × 600，SettingsWindow.swift setContentSize）
-        _width = (int)Math.Round(780 * scale);
-        _height = (int)Math.Round(600 * scale);
+        // 曜石石墨舒展默认尺寸（860 × 640），最小尺寸 740 × 500
+        _width = (int)Math.Round(860 * scale);
+        _height = (int)Math.Round(640 * scale);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(_width, _height));
-        // 最小尺寸同 mac SettingsWindow.minSize（700 × 460）；位置和大小记在这台电脑，没记过才居中（PLAN-v23 W2）
         if (AppWindow.Presenter is OverlappedPresenter overlapped)
         {
-            overlapped.PreferredMinimumWidth = (int)Math.Round(700 * scale);
-            overlapped.PreferredMinimumHeight = (int)Math.Round(460 * scale);
+            overlapped.PreferredMinimumWidth = (int)Math.Round(740 * scale);
+            overlapped.PreferredMinimumHeight = (int)Math.Round(500 * scale);
         }
 
         _placed = RestoreBounds();
@@ -260,6 +267,9 @@ internal sealed partial class SettingsWindow : Window
             hotKeys.Pressed += OnHotKeyPressed;
             _releases.Add(() => hotKeys.Pressed -= OnHotKeyPressed);
         }
+
+        AppUpdater.Changed += OnAppUpdaterChanged;
+        _releases.Add(() => AppUpdater.Changed -= OnAppUpdaterChanged);
 
         Activated += OnWindowActivated;
         Closed += OnWindowClosed;
@@ -293,14 +303,10 @@ internal sealed partial class SettingsWindow : Window
             StopRecording(recording, null);
         }
 
-        // 离开设置窗时才记「上次停在哪一页」（mac didResignKey → remember，不在换页时写）；最小化了就不留着切走的那一页
+        // 离开设置窗时才记「上次停在哪一页」（不在换页时写）；保留页缓存以便随时 0ms 瞬开
         if (!_active && !IsClosed && _everShown)
         {
             RememberLastPage();
-            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
-            {
-                DropParked();
-            }
         }
 
         // 从 Windows 设置里改了麦克风权限、启动项回来：通用页那两行跟上（mac 窗口变成 key 时刷新）。
@@ -315,7 +321,6 @@ internal sealed partial class SettingsWindow : Window
     {
         IsClosed = true;
         StopPageTimers();
-        _later.Clear();
         DropParked();
         foreach (var release in _releases)
         {
@@ -323,13 +328,8 @@ internal sealed partial class SettingsWindow : Window
         }
 
         _releases.Clear();
-        // 计时器是系统的对象，Tick 里抓着这扇窗口，窗口又拿着它：停了还不够，要放手（下面同理）
-        foreach (var timer in new[] { _pickTimer, _laterTimer, _parkTimer, _ringTimer })
-        {
-            timer?.Stop();
-        }
-
-        (_pickTimer, _laterTimer, _parkTimer, _ringTimer) = (null, null, null, null);
+        _ringTimer?.Stop();
+        _ringTimer = null;
         // 挂在窗口自己的 Activated、Closed 上的必须摘掉：Window 是原生对象，处理函数抓着这扇窗口就成了 .NET 认不出的环，
         // 关掉的窗口一扇都放不掉（2026-12-25 用空窗口逐项试出来的；开关 8 轮少占约 20 MB，量法看 KITTY_MEMORY_PROBE_CYCLES）
         Activated -= OnWindowActivated;
@@ -339,6 +339,7 @@ internal sealed partial class SettingsWindow : Window
         _pinned.Children.Clear();
         _sidebarRows.Children.Clear();
         _sheetHost.Children.Clear();
+        _updateCardHost = null;
         Log.Info("settings.closed");
         GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: false);
     }
@@ -357,8 +358,6 @@ internal sealed partial class SettingsWindow : Window
         IsClosed = false;
         // 引导开着就关窗也算走完（mac onboardingClosed）：不收的话下次打开设置它还盖着
         _closeOnboarding?.Invoke(false);
-        // 切走时放着的那一页、改回默认的删掉了的选项：窗口关掉（藏起来）就不留了
-        DropParked();
         RecheckRetired();
         StopPreviews();
         if (_boundsChanged || _pick.ShouldRemember(SettingsService.Current.SettingsLastPage))
@@ -370,8 +369,6 @@ internal sealed partial class SettingsWindow : Window
 
         AppWindow.Hide();
         Log.Info("settings.hidden");
-        // 藏起来之后两分钟没再用别的面板：空闲回收把它真的关掉（G2）
-        IdleReclaimer.Schedule();
     }
 
     public bool IsClosed { get; private set; }
@@ -786,8 +783,8 @@ internal sealed partial class SettingsWindow : Window
         SetControlsEnabled(card, enabled);
     }
 
-    /// <summary>App 图标（侧栏「关于」、关于页的大图标）：从 exe 里取一张 PNG，取到之前是空的。</summary>
-    private Image AppIconImage(double size)
+    /// <summary>App 图标（快捷控制台、侧栏品牌、关于页的大图标）：从 exe 里取一张 PNG，取到之前是空的。</summary>
+    internal static Image AppIconImage(double size)
     {
         var image = new Image { Width = size, Height = size, Stretch = Stretch.Uniform };
         AutomationProperties.SetAccessibilityView(image, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
@@ -970,6 +967,14 @@ internal sealed partial class SettingsWindow : Window
             }));
         ShowBlocked();
         _content.Children.Add(blocked);
+        Anchor("general.autoUpdate", AddToggle(T("启动时自动检查新版本"),
+            T("发现 GitHub 新版本后顶部提示，支持应用内一键下载并覆盖升级"),
+            SettingsService.Current.AutoCheckUpdates,
+            isOn =>
+            {
+                SettingsService.Current.AutoCheckUpdates = isOn;
+                SettingsService.Save();
+            }));
 
         BuildNoticeRows();
 
@@ -3848,7 +3853,226 @@ internal sealed partial class SettingsWindow : Window
             BorderThickness = new Thickness(1),
             Child = hero,
         });
+        _content.Children.Add(SettingsUi.Section(T("软件更新")));
+        _updateCardHost = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Background = SettingsUi.BoxBackground(),
+            BorderBrush = Theme.Brush("Kitty.Hairline", Theme.Argb(24, 24, 24, 27)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 14, 16, 14),
+        };
+        RefreshUpdateCard();
+        _content.Children.Add(_updateCardHost);
         _content.Children.Add(ChangelogBlock(version));
+    }
+
+    private void OnAppUpdaterChanged()
+    {
+        if (IsClosed)
+        {
+            return;
+        }
+
+        UpdateNavSelection();
+        if (_currentPage == "about")
+        {
+            RefreshUpdateCard();
+        }
+    }
+
+    private void RefreshUpdateCard()
+    {
+        if (_updateCardHost is not { } host)
+        {
+            return;
+        }
+
+        var status = AppUpdater.Status;
+        var release = AppUpdater.Latest;
+        var title = status switch
+        {
+            UpdateStatus.Checking => T("正在检查新版本…"),
+            UpdateStatus.Available when release is not null => T("发现新版本 JieTu {0}", release.Version),
+            UpdateStatus.Downloading when release is not null => T("正在下载 JieTu {0}", release.Version),
+            UpdateStatus.Installing => T("正在启动安装程序…"),
+            UpdateStatus.Error => T("检查或下载更新失败"),
+            UpdateStatus.UpToDate => T("当前已是最新版本"),
+            _ => T("检查软件更新"),
+        };
+
+        string detail;
+        var problem = false;
+        switch (status)
+        {
+            case UpdateStatus.Checking:
+                detail = T("正在连接 GitHub Releases（hikling/JieTu）获取版本信息…");
+                break;
+            case UpdateStatus.Available when release is not null:
+                var sizePart = release.SizeBytes > 0 ? $" · {FormatBytes(release.SizeBytes)}" : string.Empty;
+                detail = string.IsNullOrWhiteSpace(release.Summary)
+                    ? T("点击右侧按钮自动下载单文件安装包并静默覆盖升级") + sizePart
+                    : release.Summary + sizePart;
+                break;
+            case UpdateStatus.Downloading:
+                var pct = (int)Math.Round(AppUpdater.Progress * 100);
+                detail = AppUpdater.TotalBytes > 0
+                    ? T("已下载 {0}%（{1} / {2}），完成后自动覆盖安装并重启", pct, FormatBytes(AppUpdater.DownloadedBytes), FormatBytes(AppUpdater.TotalBytes))
+                    : T("正在下载安装包（已接收 {0}）…", FormatBytes(AppUpdater.DownloadedBytes));
+                break;
+            case UpdateStatus.Installing:
+                detail = T("安装包校验通过，正在静默升级，完成后将自动重新打开 JieTu");
+                break;
+            case UpdateStatus.Error:
+                detail = AppUpdater.Error ?? T("无法连接 GitHub，请检查网络后重试");
+                problem = true;
+                break;
+            case UpdateStatus.UpToDate:
+                detail = T("当前运行 JieTu {0}，已是 GitHub 最新正式版", AppUpdater.CurrentVersion);
+                break;
+            default:
+                detail = T("当前版本 JieTu {0}，支持从 GitHub 自动检测并一键覆盖升级", AppUpdater.CurrentVersion);
+                break;
+        }
+
+        var topRow = new Grid { ColumnSpacing = 14 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var left = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (release is not null && status is UpdateStatus.Available or UpdateStatus.Downloading or UpdateStatus.Installing)
+        {
+            var accent = Theme.Value(0x059669, 0x34D399);
+            titleRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(7, 1, 7, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(32, accent.R, accent.G, accent.B)),
+                Child = new TextBlock
+                {
+                    Text = "v" + release.Version,
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(accent),
+                },
+            });
+        }
+
+        left.Children.Add(titleRow);
+        left.Children.Add(new TextBlock
+        {
+            Text = detail,
+            FontSize = 12,
+            Foreground = problem ? Theme.Caution() : Theme.SecondaryText(),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        topRow.Children.Add(left);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        if (status == UpdateStatus.Available && release is not null)
+        {
+            var install = new Button
+            {
+                Content = T("立即下载并安装"),
+                Background = AccentFill(),
+                Foreground = OnAccentInk(),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(14, 6, 14, 6),
+                BorderThickness = new Thickness(0),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            };
+            install.Resources["ButtonBackground"] = AccentFill();
+            install.Resources["ButtonBackgroundPointerOver"] = AccentFill();
+            install.Resources["ButtonBackgroundPressed"] = AccentFill();
+            install.Resources["ButtonForeground"] = OnAccentInk();
+            install.Resources["ButtonForegroundPointerOver"] = OnAccentInk();
+            install.Resources["ButtonForegroundPressed"] = OnAccentInk();
+            install.Click += (_, _) => _ = AppUpdater.DownloadAndInstallAsync();
+            actions.Children.Add(install);
+        }
+        else if (status == UpdateStatus.Downloading)
+        {
+            var cancel = new Button
+            {
+                Content = T("取消下载"),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(12, 5, 12, 5),
+            };
+            cancel.Click += (_, _) => AppUpdater.CancelDownload();
+            actions.Children.Add(cancel);
+        }
+        else if (status is UpdateStatus.Checking or UpdateStatus.Installing)
+        {
+            actions.Children.Add(new ProgressRing
+            {
+                Width = 18,
+                Height = 18,
+                IsActive = true,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        else
+        {
+            var check = new Button
+            {
+                Content = T("检查更新"),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(12, 5, 12, 5),
+            };
+            check.Click += (_, _) => _ = AppUpdater.CheckNowAsync(userInitiated: true);
+            actions.Children.Add(check);
+        }
+
+        var openReleases = new HyperlinkButton
+        {
+            Content = T("发布页"),
+            Padding = new Thickness(6, 4, 6, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        openReleases.Click += (_, _) => LauncherOpeners.Start(release?.ReleasePageUrl ?? JieTuUpdateRules.ReleasesPageUrl);
+        actions.Children.Add(openReleases);
+
+        Grid.SetColumn(actions, 1);
+        topRow.Children.Add(actions);
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(topRow);
+        if (status is UpdateStatus.Downloading or UpdateStatus.Installing)
+        {
+            body.Children.Add(new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = status == UpdateStatus.Installing ? 100 : Math.Round(AppUpdater.Progress * 100),
+                IsIndeterminate = status == UpdateStatus.Installing || AppUpdater.TotalBytes <= 0,
+            });
+        }
+
+        host.Child = body;
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+        {
+            return $"{bytes / (1024.0 * 1024.0):0.1} MB";
+        }
+
+        if (bytes >= 1024)
+        {
+            return $"{bytes / 1024.0:0} KB";
+        }
+
+        return $"{bytes} B";
     }
 
     /// <summary>

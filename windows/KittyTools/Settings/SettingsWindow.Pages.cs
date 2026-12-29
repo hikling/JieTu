@@ -24,11 +24,13 @@ internal sealed partial class SettingsWindow
     /// <summary>建好的一页：表单那一栏和建它时记下的东西。换一页就是新的一份；切走的页先放着时原样留着。</summary>
     private sealed class PageForm(StackPanel? content = null)
     {
-        /// <summary>表单那一栏：同一页重建时接着用原来那一栏（滚动位置照旧），换页是新的一栏。</summary>
+        /// <summary>表单那一栏：同一页重建时接着用原来那一栏（滚动位置照旧），换页是新的一栏；限制最大阅读宽 700 DIP 并居中。</summary>
         // 透明底：功能关着时变灰的行不接点击（IsHitTestVisible = false），滚轮落在它们上面时也要能滚动这一页
         public StackPanel Content { get; } = content ?? new StackPanel
         {
             Spacing = 8,
+            MaxWidth = 700,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(0, 0, 8, 0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
@@ -87,16 +89,8 @@ internal sealed partial class SettingsWindow
         => (_subpage is { } sub && sub != SettingsIndex.Advanced ? SettingsIndex.Parent(_currentPage, sub) is null ? 1 : 2 : 0)
            + (_serviceDetail is not null ? 1 : 0);
 
-    // ---- 侧栏点了一页
+    // ---- 侧栏点了一页（0ms 瞬时切换，不再人为延迟 16ms）
 
-    /// <summary>
-    /// 等多久再建新的一页（mac 16 ms）：先让选中块那一帧画出去。DispatcherQueue 的低优先级不保证排在这一帧提交之后，所以用计时。
-    /// </summary>
-    private const int PickDelayMs = 16;
-
-    private DispatcherQueueTimer? _pickTimer;
-
-    /// <summary>点了侧栏的一页（↑↓ 也是；同 mac SettingsNavigation.pick）：选中块当场挪过去，右边的页下一拍再建。正在录快捷键时不动。</summary>
     private void SelectPage(string tag)
     {
         if (_recordingAction is not null && tag != _currentPage)
@@ -106,21 +100,15 @@ internal sealed partial class SettingsWindow
 
         if (_pick.Pick(tag))
         {
-            if (_pickTimer is null)
-            {
-                _pickTimer = DispatcherQueue.CreateTimer();
-                _pickTimer.IsRepeating = false;
-                _pickTimer.Interval = TimeSpan.FromMilliseconds(PickDelayMs);
-                _pickTimer.Tick += (_, _) => CommitPick();
-            }
-
-            _pickTimer.Start();
+            CommitPick();
         }
-
-        UpdateNavSelection();
+        else
+        {
+            UpdateNavSelection();
+        }
     }
 
-    /// <summary>等到了：换到最后点的那一页，从子页、详情回到那一页本身。点的就是正看着的那一页（没推进子页）时什么都不用建。</summary>
+    /// <summary>换到点的那一页，从子页、详情回到那一页本身。点的就是正看着的那一页（没推进子页）时什么都不用建。</summary>
     private void CommitPick()
     {
         if (_pick.Commit() is not { } tag || IsClosed)
@@ -147,7 +135,6 @@ internal sealed partial class SettingsWindow
     /// <summary>whole：一次建全（马上要滚到某一行）。</summary>
     private void BuildPage(string page, bool whole = false)
     {
-        _pickTimer?.Stop();
         var watch = Stopwatch.StartNew();
         StopPreviews();
         if (page != "translate")
@@ -170,8 +157,6 @@ internal sealed partial class SettingsWindow
             _retiredShown.Clear();
         }
 
-        _later.Clear();
-        _laterTimer?.Stop();
         _currentPage = page;
         _stale = false;
         // 开着的「高级…」表单先留着：同一页重建（拨开关、恢复默认）时换上新建的那份、不重演入场、滚动和焦点照旧（PLAN-v44 复查 B2）
@@ -200,10 +185,8 @@ internal sealed partial class SettingsWindow
                 _subpage = null;
             }
 
-            // 换到这一页、推进一个子页时才分批；返回要滚回原来的地方、同一处重建要停在手底下，都一次建全
-            _batches = (arriving || RouteDepth() > _builtDepth) && !whole && !sheet && !BuildsAtOnce && _active && AppWindow.IsVisible && !ScreenReader.IsOn;
+            // 始终一次性建全当前页，杜绝分批弹出造成的跳动与卡顿感
             BuildBody(page);
-            _batches = false;
             AddResetRow();
             ApplyGate();
             SettingsUi.GroupCards(_content, _content.Spacing);
@@ -226,7 +209,7 @@ internal sealed partial class SettingsWindow
             }
 
             var sub = _subpage is null ? string.Empty : "." + _subpage;
-            Log.Info($"settings.build {_currentPage}{sub} ms={watch.ElapsedMilliseconds} later={_later.Count}");
+            Log.Info($"settings.build {_currentPage}{sub} ms={watch.ElapsedMilliseconds}");
         }
 
         if (openSheet is not null)
@@ -244,10 +227,6 @@ internal sealed partial class SettingsWindow
         // 新功能标记：换到这一页时算一遍（看着的这页原来标着的留着，换页才没）
         _whatsNewShown = WhatsNew.Shown(_currentPage, WhatsNewHost.Current(), _whatsNewShown);
         RebuildSidebar();
-        if (_later.Count > 0)
-        {
-            StartLater();
-        }
     }
 
     /// <summary>在读着「朗读标题」试听的那句（提醒的详情）；别处的朗读不归设置管。</summary>
@@ -304,105 +283,34 @@ internal sealed partial class SettingsWindow
         return 0;
     }
 
-    // ---- 第一屏以下晚一拍建（mac LaterSections）
+    /// <summary>保持调用兼容：直接同步构建，彻底消除分批渲染闪烁。</summary>
+    private static void Later(Action build) => build();
 
-    private readonly Queue<Action> _later = new();
-
-    private DispatcherQueueTimer? _laterTimer;
-
-    private bool _batches;
-
-    /// <summary>这几组在第一屏以下：换到这一页、推进这个子页时晚一批再建（按先后，一批一次）；不分批的时候当场建。断在组和组之间，别把一组拆成两批。</summary>
-    private void Later(Action build)
-    {
-        if (_batches && !_buildingSheet)
-        {
-            _later.Enqueue(build);
-        }
-        else
-        {
-            build();
-        }
-    }
-
-    private void StartLater()
-    {
-        if (_laterTimer is null)
-        {
-            _laterTimer = DispatcherQueue.CreateTimer();
-            _laterTimer.IsRepeating = false;
-            _laterTimer.Interval = TimeSpan.FromMilliseconds(PickDelayMs);
-            _laterTimer.Tick += (_, _) => BuildLater();
-        }
-
-        _laterTimer.Start();
-    }
-
-    private void BuildLater()
-    {
-        // 侧栏又点了别的页：先不建，马上要换走了；换页时 _later 清空
-        if (_later.Count == 0 || IsClosed)
-        {
-            return;
-        }
-
-        if (_pick.Picked is null)
-        {
-            var watch = Stopwatch.StartNew();
-            _later.Dequeue()();
-            ApplyGate();
-            SettingsUi.GroupCards(_content, _content.Spacing);
-            Log.Info($"settings.build-later {_currentPage} ms={watch.ElapsedMilliseconds} left={_later.Count}");
-        }
-
-        if (_later.Count > 0)
-        {
-            StartLater();
-        }
-    }
-
-    // ---- 切走的页先放着（mac SettingsPageCache：只有剪贴板、快捷键两页，最多一张，30 秒）
+    // ---- 全根页内存缓存：7 个核心设置页切走后原地常驻内存，切回 0ms 瞬开
 
     private sealed record ParkedPage(string Page, PageForm Form, List<UIElement> Pinned, double Offset);
 
-    private ParkedPage? _parked;
-
-    private DispatcherQueueTimer? _parkTimer;
-
-    private static bool Keeps(string page) => page is "clipboard" or "hotkeys";
+    private readonly Dictionary<string, ParkedPage> _pageCache = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 从此刻那一页换到 next：原来放着的那张拿出来（是 next 就交回去原样挂上，不是就丢掉）；这一页是剪贴板或快捷键页本身就换它放着
-    /// （没补完的、旧了的、窗口没露着的不放）。
+    /// 从此刻那一页换到 next：把当前根页缓存进内存字典，并尝试直接取出 next 的缓存。
     /// </summary>
     private ParkedPage? LeavePage(string next)
     {
-        // 录着快捷键切不走（SelectPage 拦着）；别处直接换页的，录的先停掉
         if (_recordingAction is { } recording)
         {
             StopRecording(recording, null);
         }
 
-        var back = _parked is { } waiting && waiting.Page == next ? waiting : null;
-        DropParked();
-        if (_builtPage is { } leaving && Keeps(leaving) && _builtDepth == 0 && _advanced is null && _later.Count == 0 && !_stale && !BuildsAtOnce && AppWindow.IsVisible)
+        if (_builtPage is { } leaving && _builtDepth == 0 && _advanced is null && !_stale && !BuildsAtOnce && AppWindow.IsVisible)
         {
-            _parked = new ParkedPage(leaving, _page, _pinned.Children.ToList(), _scroll.VerticalOffset);
-            if (_parkTimer is null)
-            {
-                _parkTimer = DispatcherQueue.CreateTimer();
-                _parkTimer.IsRepeating = false;
-                _parkTimer.Interval = TimeSpan.FromSeconds(30);
-                _parkTimer.Tick += (_, _) => DropParked();
-            }
-
-            _parkTimer.Start();
+            _pageCache[leaving] = new ParkedPage(leaving, _page, _pinned.Children.ToList(), _scroll.VerticalOffset);
         }
 
-        return back;
+        return _pageCache.Remove(next, out var cached) ? cached : null;
     }
 
-    /// <summary>放着的那一页原样挂回来，停在原来滚到的地方；活的数现读一遍。</summary>
+    /// <summary>缓存页原样挂回，停在原来滚到的位置；刷新动态统计项。</summary>
     private void RestorePage(ParkedPage parked)
     {
         _page = parked.Form;
@@ -421,14 +329,15 @@ internal sealed partial class SettingsWindow
         {
             refresh();
         }
+
+        if (parked.Page == "about")
+        {
+            RefreshUpdateCard();
+        }
     }
 
-    /// <summary>丢掉放着的那一页（30 秒到了、设置存过、换了外观、窗口藏起来或最小化）。</summary>
-    private void DropParked()
-    {
-        _parkTimer?.Stop();
-        _parked = null;
-    }
+    /// <summary>清空全部缓存页（外部修改设置、切换深浅色主题、关窗时调用）。</summary>
+    private void DropParked() => _pageCache.Clear();
 
     // ---- 记住停在哪一页
 

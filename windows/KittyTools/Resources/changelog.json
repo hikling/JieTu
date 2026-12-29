@@ -1,6 +1,42 @@
 {
   "entries": [
     {
+      "version": "1.2.0",
+      "date": "2026-12-29",
+      "summary": "纯 AI 截图原位盖图翻译、全新曜石石墨快捷控制台与零卡顿设置中心，并内置 GitHub Releases 一键自动检查/静默覆盖更新。",
+      "summaryEn": "Pure-AI in-place screenshot overlay translation, redesigned Obsidian Graphite Command Center, zero-lag Settings UI, and built-in one-click GitHub Releases auto-updater.",
+      "items": [
+        {
+          "type": "feat",
+          "scope": "截图翻译",
+          "scopeEn": "Screenshot Translate",
+          "text": "纯 AI 识图翻译现已原生支持「盖回原图」：直接由视觉 AI 识别任意国家语言并定位文字块，将译文原地盖回截图上方，完全无需安装 Windows 本地 OCR 语言包，且支持原文/译文一键对照与贴图保存",
+          "textEn": "Pure-AI vision screenshot translation now overlays translated text directly on top of original text in place without Windows OCR language packs, with instant original/translated toggle"
+        },
+        {
+          "type": "ui",
+          "scope": "快捷控制台",
+          "scopeEn": "Command Center",
+          "text": "彻底重构双击图标 / 托盘打开的主界面为曜石石墨「JieTu 快捷控制台」：2×2 核心 Bento 卡片 + 快捷工具胶囊区 + 实时状态与更新底栏，告别 Win10 简陋亚克力方格",
+          "textEn": "Redesigned the tray / double-click popup into the Obsidian Graphite JieTu Command Center with 2×2 core Bento cards, quick tool chips, and a live status and update footer"
+        },
+        {
+          "type": "perf",
+          "scope": "设置界面",
+          "scopeEn": "Settings UI",
+          "text": "全面重构设置中心视觉并彻底根除卡顿：移除紧凑挤压密度、统一单色侧栏图标、居中 700px 阅读列宽，并启用 7 大核心页全内存常驻缓存与 0ms 瞬时切换",
+          "textEn": "Redesigned Settings with monochrome sidebar icons, airy 48px cards, centered 700px reading column, and full in-memory page caching for instant 0ms tab switching"
+        },
+        {
+          "type": "feat",
+          "scope": "自动更新",
+          "scopeEn": "Auto-Update",
+          "text": "新增 GitHub Releases 自动更新：启动后静默检测新版本，支持在「设置 › 关于」一键下载校验安装包、静默覆盖升级并在完成后自动重启 JieTu",
+          "textEn": "Added built-in GitHub Releases auto-updater with background checks, live download progress, PE signature verification, silent in-place upgrade, and automatic relaunch"
+        }
+      ]
+    },
+    {
       "version": "1.1.0",
       "date": "2026-12-29",
       "summary": "纯 AI 语种自动识别与 AI 识图翻译升级：彻底告别本地弱语种猜测与系统 OCR 语言包限制，支持全球多语种精准识别并实时刷新界面语言标签。",

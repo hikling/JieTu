@@ -1,32 +1,10 @@
-// 主界面（托盘左键，PLAN-v10 §5，照 mac Shell/HomePanel.swift）：一眼看到全部功能、点一下就用的那块面板。
-// 内容和托盘菜单 / mac 菜单栏同一份、同名同序：剪贴板与启动器（PLAN-v29 C1 加了片段）｜翻译｜截图与录制，关着的功能不出现，每节末尾接那一节的钉图项、
-// 停止粘贴队列；两个功能合一节的只剩一个时节名换成它的名字；只有一格的节不画标题、连着的并成一行（分节、排版、选中怎么移动在 Core 的 HomeLayout）。
-// 一格 = 30 的家族色块 + 名字 + 快捷键，一行 5 格，92 × 76、面板 488（PLAN-v45 照 mac 改，原来 104 × 78）：名字放不下先缩（最多 0.85），
-// 还放不下（英文）整块面板的格子高一行、名字折两行；一行里一格快捷键都没有时不留快捷键那行小字（mac 产品体检 V4）。格子的高亮是 8 圆角
-// （mac card 10 换成刻度的 8），按下缩到 0.97（mac PressStyle）。
-// 有关着的功能时最下面一行「N 个功能关着 · 管理…」；底栏左边有新版本时「更新到 x」，右边「设置 Ctrl+,」「退出 Ctrl+Q」（同 mac ⌘, ⌘Q）。
-// 点功能：先收起、把前台还给打开之前的那扇窗口（划词翻译要从它取字；从托盘打开时前台是任务栏，就用切到任务栏之前的那扇，
-// HotKeyBlocker.FrontBefore），等它真的回到前台、面板收干净再做（ShellRuntime.Settled，同托盘菜单）；点开关原地切、不收、不弹轻提示。
-// 外壳同剪贴板面板：亚克力、DWM 圆角阴影、置顶、不进任务栏和 Alt+Tab，失去激活就收起，退场不淡出。
-// 入口：托盘左键 / 在图标上按 Enter、空格（贴着任务栏、靠通知区那一侧，离任务栏 12，在原地淡入）；全局动作「打开主界面」和
-// 第二次启动（鼠标所在屏的上方正中，同剪贴板面板），开着时再按 = 收起。开着时再点托盘 = 收起：点托盘时面板先失去激活收起，紧接着来的
-// NIN_SELECT 不能再把它打开，收起后 300 ms 内的不开（mac 同一个坑：StatusItem.ownsClick）。
-// 键盘：打开时没有选中，方向键 / Tab 才出一块中性高亮（焦点真的落在那一格上，读屏跟着念）；Enter / 空格执行，Esc、Ctrl+W 收起，
-// Ctrl+, 设置，Ctrl+Q 退出。
-// 直接打字（可打印字符）就收起、打开启动器，这一下键交给它的搜索框（PLAN-v11 F8，mac X12；开着中文输入法时从第一个字母起就进组字）。
-// 选中高亮是格子底下单独一块，在格子间滑过去（Snap，同剪贴板 / 启动器，按住连发不动画；位置算法在 Core 的 HomeLayout.TileOrigin）；
-// 开着的时候录屏 / 录音开始、停止，格子跟着换（「录屏」⇄「停止录屏」）（PLAN-v11 C2）。
-// 开着时钉图那两格跟着钉图增减、藏起 / 显示变（PinHost.Changed，PLAN-v20 M1，同 mac）；保持唤醒那一格跟着开 / 停换名字（KeepAwakeHost.Changed）。
-// 自己挑、自己排（PLAN-v29 M1 M2，mac ab0614f7 442973a1）：格子从哪来在 HomeTiles（分节同 Core ActionSections），照 设置 › 通用 › 托盘
-// 藏、排、分不分组（Core HomeLayout.Arranged；图标一律家族色的色块，单色 mac d59f21eb 删了）；格子右键「从主界面隐藏」「编辑主界面…」（钉图、停止
-// 粘贴队列那几项只有后者）；全藏光了中间一颗「编辑主界面…」。放上来的启动器命令一节「命令」：点了同按它的快捷键（LauncherCommandKeys.Run），
-// 「查看端口占用」「IP 地址」两格原地展开（PLAN-v29 M3，HomePanel.Detail.cs）。格子多了少了、展开收回时面板跟着改高（Resize，贴着任务栏的那条边
-// 不动），展开收回时两面交叉淡变（SwapSide）。
+// JieTu 快捷控制台（托盘左键 / 双击桌面图标 / 全局快捷键打开）：
+// 曜石石墨实底指挥台：品牌顶栏 + 2×2 核心 Bento 卡片（带快捷键帽与状态）+ 快捷工具胶囊区 + 实时状态与更新底栏。
 using KittyTools.Core;
 using KittyTools.Infrastructure;
 using KittyTools.Ui;
-using Microsoft.UI;
 using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -35,94 +13,63 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
+using Windows.UI;
 using Windows.UI.Core;
-using Windows.Win32;
 using Windows.Win32.Foundation;
 
 namespace KittyTools;
 
 internal sealed partial class HomePanel : Window
 {
-    /// <summary>点托盘时面板先失去激活收起；这之后多久内来的 NIN_SELECT 不再打开（ms）。</summary>
     private const long ReopenGuardMs = 300;
+    private const double PanelWidth = 468;
 
     private static HomePanel? _instance;
     private static long _hiddenAt;
 
-    /// <summary>收按键的那一层（没选中格子时焦点在它上面）。</summary>
     private readonly UserControl _keys;
-    private StackPanel _content = new();
-
-    /// <summary>平时只有 _content；换一面时旧的那一面垫在它底下淡出，淡完拿掉（SwapSide）。</summary>
-    private readonly Grid _layers = new();
-    private readonly List<ButtonBase> _tileViews = new();
-
-    /// <summary>每一格悬停的底（一格一支）：选中的那格换成透明，只留选中的底（ShowSelection）。</summary>
-    private readonly List<SolidColorBrush> _hoverFills = new();
-
-    /// <summary>选中高亮：格子底下单独一块，滑到选中的那一格（PLAN-v11 C2）；每次 Render 重建。</summary>
-    private Border? _highlight;
+    private readonly Border _shell;
+    private readonly StackPanel _content = new();
+    private readonly List<ButtonBase> _navButtons = new();
     private readonly HWND _hwnd;
-    private List<HomeSection> _sections = new();
-    private List<HomeTile> _tiles = new();
 
-    /// <summary>设置里有只在那里才有入口的新功能（PLAN-v16 G3）：底栏「设置」前面一个小圆点。</summary>
-    private bool _settingsIsNew;
-    private int _offCount;
     private int? _selection;
     private bool _visible;
     private bool _hiding;
     private HWND _previous;
     private double _scale = 1;
-
-    /// <summary>格子全藏光了（不是功能全关着）：中间放一颗「编辑主界面…」。</summary>
-    private bool _emptied;
-
-    /// <summary>有一格的名字一行放不下（英文）：整块面板的格子高一行、名字折两行（mac Home.tileHeight）；_tileHeight 是这时格子的高。</summary>
-    private bool _wraps;
-    private double _tileHeight = HomeLayout.TileHeight;
-
-    /// <summary>量名字一行多宽（12 号字）。</summary>
-    private readonly TextBlock _measure = new();
-
-    /// <summary>名字一行的行高（12 号字；行高定死，格子里每一段的高才是算得出来的）。</summary>
-    private const double TitleLine = 16;
-
-    /// <summary>这次打开摆在哪：给一个高（物理像素）算客户区。从托盘打开的贴着任务栏的那条边不动，别的入口顶边不动，都夹进工作区。</summary>
     private Func<int, PixelRect> _frameFor = height => new PixelRect(0, 0, 0, height);
-
-    /// <summary>改高的那一段（mac setContentHeight）：眼下多高、从多高到多高（DIP）、开始的时刻。</summary>
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _heightTimer;
-    private double _height;
-    private double _heightFrom;
-    private double _heightTo;
-    private long _heightStarted;
 
     private HomePanel()
     {
-        Title = T("{0} 主界面", Paths.ProductName);
-        _layers.Children.Add(_content);
-        _heightTimer = DispatcherQueue.CreateTimer();
-        _heightTimer.Interval = TimeSpan.FromMilliseconds(16);
-        _heightTimer.IsRepeating = true;
-        _heightTimer.Tick += (_, _) => StepHeight();
+        Title = T("{0} 快捷控制台", Paths.ProductName);
+        _shell = new Border
+        {
+            Width = PanelWidth,
+            Child = _content,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+        };
         _keys = new UserControl
         {
-            Content = _layers,
+            Content = _shell,
             IsTabStop = true,
             UseSystemFocusVisuals = false,
             RequestedTheme = Theme.ElementTheme,
         };
         _keys.KeyDown += OnKeyDown;
-        RecordingHost.Changed += OnRecordingChanged;
-        AudioHost.Changed += OnRecordingChanged;
-        PinHost.Changed += OnRecordingChanged;
-        PasteQueueHost.Changed += OnRecordingChanged;
-        AutomationProperties.SetName(_keys, T("主界面"));
+
+        RecordingHost.Changed += OnLiveStateChanged;
+        AudioHost.Changed += OnLiveStateChanged;
+        PinHost.Changed += OnLiveStateChanged;
+        PasteQueueHost.Changed += OnLiveStateChanged;
+        AppUpdater.Changed += OnLiveStateChanged;
+
+        AutomationProperties.SetName(_keys, T("JieTu 快捷控制台"));
         Content = _keys;
-        SystemBackdrop = new AcrylicBackdrop();
         ExtendsContentIntoTitleBar = true;
 
         var presenter = OverlappedPresenter.Create();
@@ -133,7 +80,6 @@ internal sealed partial class HomePanel : Window
         presenter.SetBorderAndTitleBar(true, false);
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        // Alt+F4 不真关（同剪贴板面板 R64 A）：当成 Esc 收起。
         AppWindow.Closing += (_, args) =>
         {
             args.Cancel = true;
@@ -145,16 +91,12 @@ internal sealed partial class HomePanel : Window
 
     public static bool IsVisible => _instance?._visible == true;
 
-    /// <summary>截图自检（WindowShot）用：这扇窗口的 HWND，没建过是 0。</summary>
     internal static IntPtr HandleForProbe => _instance is null ? IntPtr.Zero : Pointer(_instance._hwnd);
 
-    // HWND.Value 是 void*：只在这里进 unsafe（整个类标 unsafe 的话里面的 async 方法不能 await，CS4004）。
     private static unsafe IntPtr Pointer(HWND hwnd) => (IntPtr)hwnd.Value;
 
-    /// <summary>托盘左键 / 键盘选中：(x, y) 是托盘回调给的位置（拿不到图标矩形时用它）。</summary>
     public static void ShowFromTray(int x, int y, bool keyboard)
     {
-        // 开着时点托盘：面板已经因为失去激活收起了，这一下不再打开（= 收起）。
         if (!keyboard && Environment.TickCount64 - _hiddenAt < ReopenGuardMs)
         {
             return;
@@ -169,7 +111,6 @@ internal sealed partial class HomePanel : Window
         Show((x, y));
     }
 
-    /// <summary>全局动作「打开主界面」：开着就收起，没开就在鼠标所在屏的上方正中打开。</summary>
     public static void Toggle()
     {
         if (IsVisible)
@@ -182,10 +123,23 @@ internal sealed partial class HomePanel : Window
         }
     }
 
-    /// <summary>鼠标所在屏的上方正中打开（全局动作、第二次启动）。</summary>
     public static void ShowAtCursor() => Show(null);
 
     public static void Hide(bool restoreForeground) => _instance?.HideSelf(restoreForeground);
+
+    internal static void ProbeMove(HomeMove direction)
+    {
+        if (_instance is not { _visible: true } panel || panel._navButtons.Count == 0)
+        {
+            return;
+        }
+
+        var step = direction is HomeMove.Left or HomeMove.Up ? -1 : 1;
+        var next = panel._selection is { } cur
+            ? Math.Clamp(cur + step, 0, panel._navButtons.Count - 1)
+            : 0;
+        panel.Select(next);
+    }
 
     private static void Show((int X, int Y)? tray)
     {
@@ -205,7 +159,6 @@ internal sealed partial class HomePanel : Window
 
     private void ShowSelf((int X, int Y)? tray)
     {
-        // 和剪贴板面板、启动器只开一个。
         OverlayHost.Hide(restoreForeground: false);
         var before = Foreground.Get();
         _previous = before != default && !Foreground.IsOurs(before) && !RunningProcesses.IsShellWindow(Pointer(before))
@@ -213,24 +166,18 @@ internal sealed partial class HomePanel : Window
             : HotKeyBlocker.FrontBefore;
         _keys.RequestedTheme = Theme.ElementTheme;
         Rebuild(appearing: true);
-        var edge = Place(tray, PanelHeight());
+        var edge = Place(tray, MeasurePanelHeight());
         _visible = true;
-        // 内容重建过，直接露面的第一帧是窗口的底色（浅色一块白、深色一块黑，--overlay-screen-test 每次都量到一帧）：
-        // 隐身着拿前台、画上之后再显形，入场动画从显形开始（WindowReveal）
-        ElementCompositionPreview.GetElementVisual(_content).Opacity = 0f;
+        ElementCompositionPreview.GetElementVisual(_shell).Opacity = 0f;
         WindowReveal.WhenDrawn(this, () =>
         {
             Activate();
             Foreground.Restore(_hwnd);
         }, () => Enter(edge));
         DispatcherQueue.TryEnqueue(() => _keys.Focus(FocusState.Programmatic));
-        Log.Info($"home.show tray={tray is not null} tiles={_tiles.Count} off={_offCount}");
+        Log.Info($"home.show tray={tray is not null} actions={_navButtons.Count}");
     }
 
-    /// <summary>
-    /// 入场：原地淡入（mac 2026-12-21 起面板都不再往下落，同 OverlayWindow.Enter；从托盘打开原来从任务栏那边滑进来，PLAN-v47 一起去掉）；
-    /// 快捷键打开、开了「挤压弹开」时挤压弹开。
-    /// </summary>
     private void Enter(TaskbarEdge? edge)
     {
         if (!_visible)
@@ -240,15 +187,14 @@ internal sealed partial class HomePanel : Window
 
         if (edge is null && SettingsService.Current.PanelSqueezeEntrance)
         {
-            Motion.SqueezeIn(_content);
+            Motion.SqueezeIn(_shell);
         }
         else
         {
-            Motion.Appear(_content);
+            Motion.Appear(_shell);
         }
     }
 
-    /// <summary>摆窗口：从托盘打开贴着任务栏、对着图标；别的入口在鼠标所在屏的上方正中。返回从托盘打开时任务栏在哪条边。</summary>
     private TaskbarEdge? Place((int X, int Y)? tray, double heightDip)
     {
         TaskbarEdge? taskbar = null;
@@ -264,7 +210,7 @@ internal sealed partial class HomePanel : Window
             var display = Displays.AtPoint(x, y);
             _scale = display.Scale <= 0 ? 1 : display.Scale;
             var edge = HomeLayout.Edge(Displays.MonitorBoundsAt(x, y), display.Work, x, y);
-            var width = MonitorLayout.Pixels(HomeLayout.Width, _scale);
+            var width = MonitorLayout.Pixels(PanelWidth, _scale);
             var gap = MonitorLayout.Pixels(HomeLayout.TaskbarGap, _scale);
             _frameFor = height =>
             {
@@ -277,76 +223,25 @@ internal sealed partial class HomePanel : Window
         {
             var at = Displays.AtCursor();
             _scale = at.Scale <= 0 ? 1 : at.Scale;
-            var rect = MonitorLayout.Overlay(at.Work, _scale, HomeLayout.Width, heightDip, MonitorLayout.ClipboardTopFraction);
+            var rect = MonitorLayout.Overlay(at.Work, _scale, PanelWidth, heightDip, MonitorLayout.ClipboardTopFraction);
             _frameFor = height => MonitorLayout.Clamp(rect with { Height = height }, at.Work);
         }
 
-        _heightTimer.Stop();
-        _heightTo = heightDip;
         ApplyHeight(heightDip);
         return taskbar;
     }
 
-    private double PanelHeight()
-        => HomeLayout.Height(_sections, _offCount, _emptied, _tileHeight);
-
-    /// <summary>
-    /// 开着时格子多了少了、展开 / 收回：照同样的贴法改高，不回弹的弹簧（变高 0.18 s、变矮 0.14 s，mac panelTaller / panelShorter，同 OverlayWindow）；
-    /// 系统关了动画效果时直接到位。
-    /// </summary>
-    private void Resize()
+    private double MeasurePanelHeight()
     {
-        var height = PanelHeight();
-        // 和终点比，不和眼下的比：刚起步又要回原来的高度时，按眼下的比就跳过了、停在高的那头（同 OverlayWindow.RequestHeight）
-        if (!_visible || Math.Abs(height - _heightTo) < 0.5)
-        {
-            return;
-        }
-
-        _heightFrom = _height;
-        _heightTo = height;
-        if (Motion.Reduced)
-        {
-            _heightTimer.Stop();
-            ApplyHeight(height);
-            return;
-        }
-
-        _heightStarted = Environment.TickCount64;
-        _heightTimer.Start();
-    }
-
-    private void StepHeight()
-    {
-        var t = (Environment.TickCount64 - _heightStarted) / 1000.0 / (_heightTo >= _heightFrom ? 0.18 : 0.14);
-        if (t >= 1)
-        {
-            _heightTimer.Stop();
-        }
-
-        ApplyHeight(SpringEase.Lerp(_heightFrom, _heightTo, t, 0));
+        _shell.Measure(new Size(PanelWidth, double.PositiveInfinity));
+        var desired = _shell.DesiredSize.Height;
+        return Math.Clamp(Math.Ceiling(desired) + 2, 260, 680);
     }
 
     private void ApplyHeight(double heightDip)
     {
-        _height = heightDip;
         var rect = _frameFor(MonitorLayout.Pixels(heightDip, _scale));
         AppWindow.MoveAndResize(HudFrame.WithFrame(this, new RectInt32(rect.X, rect.Y, rect.Width, rect.Height)));
-    }
-
-    /// <summary>
-    /// 换一面（格子 ↔ 端口 / IP 那一页）：旧的一面垫在底下淡出、淡完拿掉，新的一面同时淡入（mac 交叉淡变 settle），面板跟着改高。
-    /// </summary>
-    private void SwapSide()
-    {
-        var old = _content;
-        old.IsHitTestVisible = false;
-        _content = new StackPanel();
-        _layers.Children.Add(_content);
-        Render();
-        Resize();
-        Motion.Crossfade(old, show: false, fromZero: false, animate: true, done: () => _layers.Children.Remove(old));
-        Motion.Crossfade(_content, show: true, fromZero: true, animate: true);
     }
 
     private void HideSelf(bool restoreForeground)
@@ -361,14 +256,7 @@ internal sealed partial class HomePanel : Window
         {
             _visible = false;
             _hiddenAt = Environment.TickCount64;
-            _heightTimer.Stop();
             AppWindow.Hide();
-            // 换面换到一半就收起的：垫在底下的那一面拿掉，下次打开不带着它
-            while (_layers.Children.Count > 1)
-            {
-                _layers.Children.RemoveAt(0);
-            }
-
             Log.Info($"home.hide restore={restoreForeground}");
             if (restoreForeground && _previous != default)
             {
@@ -381,7 +269,7 @@ internal sealed partial class HomePanel : Window
         }
     }
 
-    private void OnActivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated && _visible && !_hiding)
         {
@@ -389,441 +277,630 @@ internal sealed partial class HomePanel : Window
         }
     }
 
-    // ---- 内容
+    private void OnLiveStateChanged()
+        => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_visible)
+            {
+                return;
+            }
 
-    /// <summary>按此刻的状态重排。appearing：新打开（选中清掉）；开关切完原地刷新时选中留着。</summary>
+            Rebuild(appearing: false);
+            ApplyHeight(MeasurePanelHeight());
+            RefocusSelection();
+        });
+
     private void Rebuild(bool appearing)
     {
-        var fresh = WhatsNewHost.Current();
-        _settingsIsNew = Core.WhatsNew.InSettingsOnly(fresh);
-        var groups = HomeTiles.Groups(fresh);
-        _sections = HomeLayout.Arranged(groups, HomeTiles.Arrangement());
-        _emptied = _sections.Count == 0 && groups.Any(group => group.Tiles.Count > 0);
-        _tiles = _sections.SelectMany(section => section.Tiles).ToList();
-        _wraps = _tiles.Any(tile => !HomeLayout.FitsOneLine(TitleWidth(tile.Label), tile.IsNew));
-        _tileHeight = HomeLayout.TileHeightFor(_wraps);
-        _offCount = Features.Listed.Count(feature => !Features.IsOn(feature));
+        _content.Children.Clear();
+        _navButtons.Clear();
+
+        var dark = Theme.EffectiveTheme == ElementTheme.Dark;
+        var hairline = Theme.Brush("Kitty.Hairline", dark ? Theme.Argb(28, 255, 255, 255) : Theme.Argb(24, 24, 24, 27));
+        _shell.Background = SettingsUi.FormBackground();
+        _shell.BorderBrush = hairline;
+
+        _content.Children.Add(BuildHeader(dark, hairline));
+        _content.Children.Add(BuildHeroGrid(dark, hairline));
+        _content.Children.Add(BuildQuickTools(dark, hairline));
+
+        if (BuildActiveStrip(dark, hairline) is { } activeStrip)
+        {
+            _content.Children.Add(activeStrip);
+        }
+
+        _content.Children.Add(BuildFooter(dark, hairline));
+
         if (appearing)
         {
             _selection = null;
         }
-        else if (_selection >= _tiles.Count)
+        else if (_selection >= _navButtons.Count)
         {
-            _selection = _tiles.Count == 0 ? null : _tiles.Count - 1;
+            _selection = _navButtons.Count == 0 ? null : _navButtons.Count - 1;
         }
-
-        Render();
     }
 
-    /// <summary>名字 12 号字一行多宽；量不出（还没排过版）是 0，当放得下（同 AppShortcutsWindow.Measure 的退路）。</summary>
-    private double TitleWidth(string text)
+    private Border BuildHeader(bool dark, Brush hairline)
     {
-        _measure.Text = text;
-        _measure.FontSize = Theme.FontSize("Kitty.FontSize.Meta");
-        _measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        return _measure.DesiredSize.Width;
-    }
+        var row = new Grid { Height = 48, Padding = new Thickness(16, 0, 10, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-    private void Render()
-    {
-        _content.Children.Clear();
-        _tileViews.Clear();
-        _hoverFills.Clear();
-
-        var grid = new StackPanel
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        var icon = SettingsWindow.AppIconImage(22);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        brand.Children.Add(icon);
+        brand.Children.Add(new TextBlock
         {
-            Padding = new Thickness(HomeLayout.Inset, HomeLayout.Top, HomeLayout.Inset, HomeLayout.Bottom),
-        };
-        var index = 0;
-        for (var sectionIndex = 0; sectionIndex < _sections.Count; sectionIndex++)
-        {
-            var section = _sections[sectionIndex];
-            if (section.Title is { } title)
-            {
-                var heading = new TextBlock
-                {
-                    Text = title,
-                    FontSize = Theme.FontSize("Kitty.FontSize.GroupHeader"),
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = Theme.TertiaryText(),
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    // 6 + 面板内缩 10 = 16，和底栏、别的面板的分组标题一条线（mac 产品体检 V4，原来 20）
-                    Margin = new Thickness(HomeLayout.TitleIndent, 0, 0, 2),
-                };
-                AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
-                grid.Children.Add(new Border { Height = HomeLayout.TitleHeight, Child = heading });
-            }
-            else if (sectionIndex > 0)
-            {
-                grid.Children.Add(new Border { Height = HomeLayout.UntitledGap });
-            }
-
-            var rows = new StackPanel { Spacing = HomeLayout.Gap };
-            var offset = index;
-            foreach (var chunk in HomeLayout.Chunks(section.Tiles))
-            {
-                // 这一行一格快捷键都没有：矮一行小字（mac 产品体检 V4）
-                var rowHeight = HomeLayout.RowHeight(chunk, _tileHeight);
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = HomeLayout.Gap };
-                foreach (var tile in chunk)
-                {
-                    row.Children.Add(TileView(tile, offset++, rowHeight));
-                }
-
-                rows.Children.Add(row);
-            }
-
-            grid.Children.Add(rows);
-            index += section.Tiles.Count;
-        }
-
-        // 格子透明，选中的底是垫在下面的一块（ShowSelection 把它滑过去）。
-        _highlight = new Border
-        {
-            Width = HomeLayout.TileWidth,
-            Height = _tileHeight,
-            // mac 格子的高亮是 card 圆角（10，和面板 16 同心）；刻度里 card 是 8（窗口 8 圆角、内缩 10）
-            CornerRadius = new CornerRadius(8),
-            Background = Theme.Brush("Kitty.Fill.Selected", Theme.Argb(18, 128, 128, 128)),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-        };
-        var host = new Grid();
-        host.Children.Add(_highlight);
-        host.Children.Add(grid);
-        _content.Children.Add(host);
-        if (_emptied)
-        {
-            _content.Children.Add(EmptiedNote());
-        }
-
-        if (_offCount > 0)
-        {
-            _content.Children.Add(OffNote());
-        }
-
-        _content.Children.Add(Bar());
-        ShowSelection();
-    }
-
-    /// <summary>
-    /// 一格：色块 + 名字 + 快捷键（mac HomeTile）。rowHeight 是这一行的高（HomeLayout.RowHeight）：比整块面板的格子高矮的那一行
-    /// 一格快捷键都没有，不留快捷键那行小字。
-    /// </summary>
-    private Button TileView(HomeTile tile, int index, double rowHeight)
-    {
-        var showsKey = rowHeight >= _tileHeight;
-        // 一律家族色色块（PLAN-v44，同 mac d59f21eb：主界面的单色图标删了）
-        var icon = KindTile.Create(tile.Family, tile.Glyph, 30);
-        icon.HorizontalAlignment = HorizontalAlignment.Center;
-        icon.Margin = new Thickness(0, 9, 0, 0);
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        stack.Children.Add(icon);
-        var room = HomeLayout.TitleRoom(tile.IsNew);
-        var title = new TextBlock
-        {
-            Text = tile.Label,
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
-            LineHeight = TitleLine,
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-        FrameworkElement name;
-        if (_wraps)
-        {
-            // 英文的名字长：整块面板的格子高一行，名字折成两行、居中；每格的名字都占两行高、顶对齐，一行的和两行的格子里
-            // 快捷键在同一高度（mac 第五轮体检 U3②）
-            title.TextWrapping = TextWrapping.Wrap;
-            title.MaxLines = 2;
-            title.TextAlignment = TextAlignment.Center;
-            title.MaxWidth = room;
-            title.Height = 2 * TitleLine;
-            name = title;
-        }
-        else
-        {
-            // 一行：放不下先缩，最多缩到 0.85（mac minimumScaleFactor），再放不下截断（截在 room / 0.85 处、整段缩进 room）
-            title.TextWrapping = TextWrapping.NoWrap;
-            title.MaxWidth = room / HomeLayout.MinTitleScale;
-            name = new Viewbox
-            {
-                Child = title,
-                StretchDirection = StretchDirection.DownOnly,
-                MaxWidth = room,
-                Height = TitleLine,
-            };
-        }
-
-        if (tile.IsNew)
-        {
-            // 新功能（PLAN-v16 G3）：名字前一个 6 px 强调色小圆点（iOS 主屏新装 App 那种），读屏念「新功能」
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(3, 6, 3, 0) };
-            line.Children.Add(NewMark.Dot());
-            line.Children.Add(name);
-            stack.Children.Add(line);
-        }
-        else
-        {
-            name.HorizontalAlignment = HorizontalAlignment.Center;
-            name.Margin = new Thickness(3, 6, 3, 0);
-            stack.Children.Add(name);
-        }
-
-        if (showsKey)
-        {
-            // 快捷键那行小字（mac 10 号圆体、tertiary；这里键帽的字号）：一行 13 高 + 上面 1 = KeyLine
-            stack.Children.Add(new TextBlock
-            {
-                Text = tile.Key ?? string.Empty,
-                FontSize = Theme.FontSize("Kitty.FontSize.KeyCap"),
-                Foreground = Theme.TertiaryText(),
-                LineHeight = HomeLayout.KeyLine - 1,
-                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                Height = HomeLayout.KeyLine - 1,
-                MaxWidth = HomeLayout.TileWidth - 6,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 1, 0, 0),
-            });
-        }
-
-        var button = new Button();
-        Flatten(button);
-        // 按下不换底色（悬停底留着），整格缩到 0.97（mac PressStyle）
-        var hover = new SolidColorBrush(HoverColor);
-        button.Resources["ButtonBackgroundPointerOver"] = button.Resources["ButtonBackgroundPressed"] = hover;
-        _hoverFills.Add(hover);
-        Motion.PressScale(button);
-        button.Content = stack;
-        button.Width = HomeLayout.TileWidth;
-        button.Height = rowHeight;
-        button.Padding = new Thickness(0);
-        button.CornerRadius = new CornerRadius(8);
-        button.BorderThickness = new Thickness(0);
-        button.HorizontalContentAlignment = HorizontalAlignment.Center;
-        button.VerticalContentAlignment = VerticalAlignment.Top;
-        // 点了不抢焦点（面板随后就收起了）；键盘选中时焦点真的落在格子上，系统焦点框不画，用选中底色。
-        button.AllowFocusOnInteraction = false;
-        button.UseSystemFocusVisuals = false;
-        button.Click += (_, _) => Run(index);
-        button.GotFocus += (_, _) =>
-        {
-            if (_selection != index)
-            {
-                _selection = index;
-                ShowSelection();
-            }
-        };
-        ToolTipService.SetToolTip(button, tile.Key is { } key ? $"{tile.Title}  {key}" : tile.Title);
-        AutomationProperties.SetName(button, tile.IsNew ? T("{0}，{1}", tile.Title, Core.WhatsNew.Spoken) : tile.Title);
-        if (tile.Key is { } shortcut)
-        {
-            AutomationProperties.SetHelpText(button, T("快捷键 {0}", shortcut));
-        }
-
-        // 右键（PLAN-v29 M1，mac 拍板 A1 A2 A8）：只放藏这一格和去设置排，不放「关掉这个功能」——藏 = 少一个入口，关 = 快捷键也停。
-        // 钉图那两项、停止粘贴队列（有才出现的）不让藏；放上来的命令「从主界面隐藏」= 拿掉
-        var menu = new MenuFlyout();
-        if (!tile.Id.StartsWith(HomeTiles.ExtraPrefix, StringComparison.Ordinal))
-        {
-            var hide = new MenuFlyoutItem { Text = T("从主界面隐藏") };
-            hide.Click += (_, _) => HideTile(tile.Id);
-            menu.Items.Add(hide);
-            menu.Items.Add(new MenuFlyoutSeparator());
-        }
-
-        var edit = new MenuFlyoutItem { Text = T("编辑主界面…") };
-        edit.Click += (_, _) => EditLayout();
-        menu.Items.Add(edit);
-        button.ContextFlyout = menu;
-
-        _tileViews.Add(button);
-        return button;
-    }
-
-    /// <summary>格子全藏光了：中间一颗「编辑主界面…」（强调色文字按钮），不另写说明（mac HomeView.emptied）。</summary>
-    private Border EmptiedNote()
-    {
-        var edit = new HyperlinkButton
-        {
-            Content = T("编辑主界面…"),
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsTabStop = false,
-        };
-        edit.Click += (_, _) => EditLayout();
-        return new Border { Height = HomeLayout.EmptyHeight, Child = edit };
-    }
-
-    /// <summary>格子右键「从主界面隐藏」：写设置、当场重排（面板开着、跟着改高）；放上来的命令是拿掉（再放要从启动器 Ctrl+K 或设置里放）。</summary>
-    private void HideTile(string id)
-    {
-        var settings = SettingsService.Current;
-        if (HomeLayout.PinnedCommands(settings.HomeCommands).Contains(id))
-        {
-            settings.HomeCommands = HomeLayout.SetPinned(settings.HomeCommands, id, false);
-        }
-        else
-        {
-            var hidden = HomeLayout.Ids(settings.HomeHidden).ToHashSet(StringComparer.Ordinal);
-            settings.HomeHidden = HomeLayout.HiddenText(HomeLayout.Hiding(hidden, id, true));
-        }
-
-        SettingsService.Save();
-        Log.Info("home.hide-tile");
-        Refresh();
-    }
-
-    /// <summary>开着时重排一遍：选中留着（超出了落到最后一格），面板跟着改高。</summary>
-    private void Refresh()
-    {
-        Rebuild(appearing: false);
-        Resize();
-        RefocusSelection();
-    }
-
-    /// <summary>「编辑主界面…」：收起，打开 设置 › 通用 › 托盘。</summary>
-    private void EditLayout()
-    {
-        HideSelf(restoreForeground: false);
-        ShellRuntime.Instance?.ShowSettingsSubpage("general", "home");
-    }
-
-    private static Windows.UI.Color HoverColor => ((SolidColorBrush)Theme.Brush("Kitty.Fill.Hover", Theme.Argb(10, 128, 128, 128))).Color;
-
-    /// <summary>按钮的底、边、字在各状态都换成平的：平时透明、悬停 fill.hover、按下 fill.selected（要在套模板之前放进 Resources）。</summary>
-    private static void Flatten(ButtonBase button)
-    {
-        var clear = new SolidColorBrush(Colors.Transparent);
-        var hover = Theme.Brush("Kitty.Fill.Hover", Theme.Argb(10, 128, 128, 128));
-        var pressed = Theme.Brush("Kitty.Fill.Selected", Theme.Argb(18, 128, 128, 128));
-        var text = Theme.PrimaryText();
-        foreach (var prefix in new[] { "Button", "ToggleButton" })
-        {
-            foreach (var state in new[] { string.Empty, "Checked" })
-            {
-                button.Resources[$"{prefix}Background{state}"] = clear;
-                button.Resources[$"{prefix}Background{state}PointerOver"] = hover;
-                button.Resources[$"{prefix}Background{state}Pressed"] = pressed;
-                button.Resources[$"{prefix}BorderBrush{state}"] = clear;
-                button.Resources[$"{prefix}BorderBrush{state}PointerOver"] = clear;
-                button.Resources[$"{prefix}BorderBrush{state}Pressed"] = clear;
-                button.Resources[$"{prefix}Foreground{state}"] = text;
-                button.Resources[$"{prefix}Foreground{state}PointerOver"] = text;
-                button.Resources[$"{prefix}Foreground{state}Pressed"] = text;
-            }
-        }
-
-        button.Background = clear;
-    }
-
-    /// <summary>「2 个功能关着 · 管理…」：点「管理…」到 设置 › 通用（「功能」那一节在里面）。</summary>
-    private StackPanel OffNote()
-    {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            Height = HomeLayout.NoteHeight,
-            Padding = new Thickness(HomeLayout.Inset + 10, 0, 0, 0),
-        };
-        row.Children.Add(new TextBlock
-        {
-            Text = T("{0} 个功能关着 ·", _offCount),
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
-            Foreground = Theme.SecondaryText(),
+            Text = "JieTu",
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            CharacterSpacing = 15,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        var manage = new HyperlinkButton
+        brand.Children.Add(new Border
         {
-            Content = T("管理…"),
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
-            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(7, 2, 7, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            IsTabStop = false,
-        };
-        AutomationProperties.SetName(manage, T("管理功能"));
-        AutomationProperties.SetHelpText(manage, T("打开 设置 › 通用 › 功能，打开或关掉功能"));
-        manage.Click += (_, _) =>
+            Background = Theme.Brush("Kitty.Fill.Control", dark ? Theme.Argb(20, 255, 255, 255) : Theme.Argb(14, 24, 24, 27)),
+            Child = new TextBlock
+            {
+                Text = T("快捷控制台"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = Theme.SecondaryText(),
+            },
+        });
+        row.Children.Add(brand);
+
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        controls.Children.Add(HeaderIconButton("\uE713", T("设置（Ctrl+,）"), () =>
         {
             HideSelf(restoreForeground: false);
-            ShellRuntime.Instance?.ShowSettingsSubpage("general", "features");
+            ShellRuntime.Instance?.ShowSettings(welcome: false);
+        }));
+        controls.Children.Add(HeaderIconButton("\uE8BB", T("收起（Esc）"), () => HideSelf(restoreForeground: true)));
+        Grid.SetColumn(controls, 2);
+        row.Children.Add(controls);
+
+        return new Border
+        {
+            BorderBrush = hairline,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = row,
         };
-        row.Children.Add(manage);
-        return row;
     }
 
-    /// <summary>
-    /// 底栏（mac 同启动器的底栏：高 36、左右 16、两个动作间距 12）：左边有新版本时「更新到 x」，右边「设置 Ctrl+,」「退出 Ctrl+Q」（mac ⌘, ⌘Q）。
-    /// 动作按钮自带左右 4 的内边距（同 PanelFooter.AddVerb）：按钮之间排 4、右边留 12，看上去字和字隔 12、键帽离右边 16，同 mac。
-    /// </summary>
-    private Grid Bar()
+    private static Button HeaderIconButton(string glyph, string tooltip, Action onClick)
     {
-        var bar = new Grid
-        {
-            Height = HomeLayout.BarHeight,
-            Padding = new Thickness(16, 0, 12, 0),
-            BorderBrush = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 128, 128, 128)),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-        };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        var settings = BarButton(T("设置"), "Ctrl+,", _settingsIsNew ? T("{0}，{1}", T("设置"), Core.WhatsNew.Spoken) : T("设置"),
-            () => ShellRuntime.Instance?.ShowSettings(welcome: false),
-            _settingsIsNew ? NewMark.Dot() : null);
-
-        actions.Children.Add(settings);
-        actions.Children.Add(BarButton(T("退出"), "Ctrl+Q", T("退出 JieTu"), Quit));
-        Grid.SetColumn(actions, 1);
-        bar.Children.Add(actions);
-        return bar;
-    }
-
-    private static Microsoft.UI.Xaml.Shapes.Ellipse AttentionDot() => new()
-    {
-        Width = 6,
-        Height = 6,
-        Fill = Theme.Caution(),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private Button BarButton(string title, string? key, string automationName, Action run, FrameworkElement? dot = null)
-    {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (dot is not null)
-        {
-            content.Children.Add(dot);
-        }
-
-        content.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (key is not null)
-        {
-            var cap = KeyCap.Create(key);
-            AutomationProperties.SetAccessibilityView(cap, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            content.Children.Add(cap);
-        }
-
         var button = new Button
         {
-            Padding = new Thickness(4, 2, 4, 2),
-            MinHeight = 0,
-            CornerRadius = new CornerRadius(4),
+            Content = new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Theme.SecondaryText() },
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(0),
             AllowFocusOnInteraction = false,
             IsTabStop = false,
         };
-        Flatten(button);
-        button.Content = content;
+        SettingsUi.Plain(button,
+            Theme.Brush("Kitty.Fill.Hover", Theme.Argb(14, 128, 128, 128)),
+            Theme.Brush("Kitty.Fill.Selected", Theme.Argb(24, 128, 128, 128)));
+        ToolTipService.SetToolTip(button, tooltip);
+        AutomationProperties.SetName(button, tooltip);
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private Grid BuildHeroGrid(bool dark, Brush hairline)
+    {
+        var recording = RecordingHost.IsRecording;
+        var grid = new Grid
+        {
+            Padding = new Thickness(14, 14, 14, 10),
+            ColumnSpacing = 10,
+            RowSpacing = 10,
+        };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var cards = new[]
+        {
+            (Row: 0, Col: 0,
+                Action: HotKeyActions.Screenshot,
+                Feature: Feature.Screenshot,
+                Title: T("截图与标注"),
+                Subtitle: T("区域 · 窗口 · 钉图"),
+                Glyph: FeatureIcons.Screenshot,
+                Accent: Theme.Value(0x2563EB, 0x60A5FA),
+                Highlight: false),
+            (Row: 0, Col: 1,
+                Action: HotKeyActions.ScreenshotTranslate,
+                Feature: Feature.Translate,
+                Title: T("AI 截图翻译"),
+                Subtitle: SettingsService.Current.TranslateScreenshotOverlay ? T("自动识语种 · 原位盖图") : T("自动识语种 · 浮窗翻译"),
+                Glyph: FeatureIcons.TranslateScreenshot,
+                Accent: Theme.Value(0x059669, 0x34D399),
+                Highlight: false),
+            (Row: 1, Col: 0,
+                Action: HotKeyActions.Clipboard,
+                Feature: Feature.Clipboard,
+                Title: T("剪贴板历史"),
+                Subtitle: T("搜索 · 预览 · 粘贴队列"),
+                Glyph: FeatureIcons.Clipboard,
+                Accent: Theme.Value(0x4F46E5, 0x818CF8),
+                Highlight: false),
+            (Row: 1, Col: 1,
+                Action: HotKeyActions.Record,
+                Feature: Feature.Recording,
+                Title: recording ? T("停止录屏") : T("录屏与录音"),
+                Subtitle: recording ? T("录制进行中 · 点击停止保存") : T("区域录制 · 系统声 · 压缩"),
+                Glyph: recording ? Glyphs.Stop : FeatureIcons.Record,
+                Accent: Theme.Value(0xE11D48, 0xFB7185),
+                Highlight: recording),
+        };
+
+        foreach (var item in cards)
+        {
+            var enabled = Features.IsOn(item.Feature);
+            var shortcut = enabled ? ShortcutFor(item.Action) : null;
+            var card = BuildBentoCard(
+                item.Title,
+                enabled ? item.Subtitle : T("已关闭 · 点击前往启用"),
+                item.Glyph,
+                item.Accent,
+                shortcut,
+                enabled,
+                item.Highlight,
+                dark,
+                hairline,
+                () =>
+                {
+                    if (enabled)
+                    {
+                        RunAction(item.Action);
+                    }
+                    else
+                    {
+                        HideSelf(restoreForeground: false);
+                        ShellRuntime.Instance?.ShowSettingsSubpage("general", "features");
+                    }
+                });
+            Grid.SetRow(card, item.Row);
+            Grid.SetColumn(card, item.Col);
+            grid.Children.Add(card);
+        }
+
+        return grid;
+    }
+
+    private Button BuildBentoCard(
+        string title,
+        string subtitle,
+        string glyph,
+        Color accent,
+        string? shortcut,
+        bool enabled,
+        bool activeHighlight,
+        bool dark,
+        Brush hairline,
+        Action onClick)
+    {
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var badge = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(9),
+            Background = new SolidColorBrush(Color.FromArgb(dark ? (byte)42 : (byte)28, accent.R, accent.G, accent.B)),
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 15,
+                Foreground = new SolidColorBrush(accent),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        topRow.Children.Add(badge);
+
+        if (shortcut is not null)
+        {
+            var cap = KeyCap.Create(shortcut);
+            cap.VerticalAlignment = VerticalAlignment.Top;
+            Grid.SetColumn(cap, 2);
+            topRow.Children.Add(cap);
+        }
+
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(topRow);
+        var text = new StackPanel { Spacing = 2 };
+        text.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = activeHighlight ? new SolidColorBrush(accent) : Theme.PrimaryText(),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 11.5,
+            Foreground = Theme.SecondaryText(),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        });
+        body.Children.Add(text);
+
+        var surface = SettingsUi.BoxBackground();
+        var hover = new SolidColorBrush(dark ? Color.FromArgb(255, 0x24, 0x24, 0x2A) : Color.FromArgb(255, 0xF3, 0xF3, 0xF6));
+        var pressed = new SolidColorBrush(dark ? Color.FromArgb(255, 0x2A, 0x2A, 0x31) : Color.FromArgb(255, 0xEA, 0xEA, 0xEE));
+        var border = activeHighlight ? new SolidColorBrush(Color.FromArgb(140, accent.R, accent.G, accent.B)) : hairline;
+
+        var button = new Button
+        {
+            Content = body,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(12, 11, 12, 11),
+            MinHeight = 86,
+            CornerRadius = new CornerRadius(12),
+            Background = surface,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            Opacity = enabled ? 1.0 : 0.55,
+            AllowFocusOnInteraction = false,
+            UseSystemFocusVisuals = false,
+        };
+        button.Resources["ButtonBackground"] = surface;
+        button.Resources["ButtonBackgroundPointerOver"] = hover;
+        button.Resources["ButtonBackgroundPressed"] = pressed;
+        button.Resources["ButtonBorderBrush"] = border;
+        button.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(dark ? Theme.Argb(56, 255, 255, 255) : Theme.Argb(48, 24, 24, 27));
+        button.Resources["ButtonBorderBrushPressed"] = border;
+        Motion.PressScale(button);
+
+        var index = _navButtons.Count;
+        button.Click += (_, _) => onClick();
+        button.GotFocus += (_, _) => _selection = index;
+        ToolTipService.SetToolTip(button, shortcut is not null ? $"{title}  {shortcut}" : title);
+        AutomationProperties.SetName(button, title);
+        _navButtons.Add(button);
+        return button;
+    }
+
+    private StackPanel BuildQuickTools(bool dark, Brush hairline)
+    {
+        var section = new StackPanel { Padding = new Thickness(14, 2, 14, 12), Spacing = 7 };
+        section.Children.Add(new TextBlock
+        {
+            Text = T("更多快捷工具"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Theme.TertiaryText(),
+            Margin = new Thickness(2, 0, 0, 0),
+        });
+
+        var audioOn = AudioHost.IsRecording;
+        var candidates = new List<(string Action, Feature Feature, string Label, string Glyph, bool Danger)>
+        {
+            (HotKeyActions.SelectionTranslate, Feature.Translate, T("划词翻译"), FeatureIcons.TranslateSelection, false),
+            (HotKeyActions.InputTranslate, Feature.Translate, T("输入翻译"), FeatureIcons.TranslateInput, false),
+            (HotKeyActions.Ocr, Feature.Screenshot, T("截图识字"), FeatureIcons.ScreenshotText, false),
+            (HotKeyActions.ShotHistory, Feature.Screenshot, T("截图历史"), FeatureIcons.ScreenshotHistory, false),
+            (HotKeyActions.ScreenshotLast, Feature.Screenshot, T("上次区域"), FeatureIcons.ScreenshotLast, false),
+            (HotKeyActions.Audio, Feature.Recording, audioOn ? T("停止录音") : T("录音"), audioOn ? Glyphs.Stop : FeatureIcons.RecordAudio, audioOn),
+        };
+
+        var visible = candidates.Where(item => Features.IsOn(item.Feature)).ToList();
+        if (visible.Count == 0)
+        {
+            section.Children.Add(new TextBlock
+            {
+                Text = T("核心功能均已关闭，可在「设置 › 通用 › 功能」中重新开启"),
+                FontSize = 12,
+                Foreground = Theme.SecondaryText(),
+                Margin = new Thickness(2, 2, 0, 0),
+            });
+            return section;
+        }
+
+        const int columns = 3;
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        for (var col = 0; col < columns; col++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        var rows = (visible.Count + columns - 1) / columns;
+        for (var row = 0; row < rows; row++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var item = visible[i];
+            var shortcut = ShortcutFor(item.Action);
+            var chip = BuildQuickChip(item.Label, item.Glyph, shortcut, item.Danger, dark, hairline, () => RunAction(item.Action));
+            Grid.SetRow(chip, i / columns);
+            Grid.SetColumn(chip, i % columns);
+            grid.Children.Add(chip);
+        }
+
+        section.Children.Add(grid);
+        return section;
+    }
+
+    private StackPanel? BuildActiveStrip(bool dark, Brush hairline)
+    {
+        var items = new List<(string Label, string Glyph, bool Danger, Action Run)>();
+        var recording = RecordingHost.IsRecording || (AudioHost.IsRecording && !AudioHost.IsArmed);
+        if (recording)
+        {
+            var paused = RecordingHost.IsRecording ? RecordingHost.IsPaused : AudioHost.IsPaused;
+            items.Add((paused ? T("继续录制") : T("暂停录制"), Glyphs.Pause, false, () => RunAction(HotKeyActions.RecordPause)));
+        }
+
+        if (PinHost.Count > 0)
+        {
+            items.Add((PinHost.AllHidden ? T("显示全部钉图") : T("隐藏全部钉图"), Glyphs.Pin, false, () =>
+            {
+                HideSelf(restoreForeground: true);
+                PinHost.ToggleHidden();
+            }));
+            items.Add((T("关闭全部钉图"), Glyphs.Unpin, true, () =>
+            {
+                HideSelf(restoreForeground: true);
+                PinHost.CloseAllByUser();
+            }));
+        }
+
+        if (PasteQueueHost.IsActive)
+        {
+            items.Add((T("停止粘贴队列"), Glyphs.Stop, true, () =>
+            {
+                HideSelf(restoreForeground: true);
+                PasteQueueHost.StopByUser();
+            }));
+        }
+
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Padding = new Thickness(14, 0, 14, 12),
+        };
+        foreach (var item in items)
+        {
+            row.Children.Add(BuildQuickChip(item.Label, item.Glyph, null, item.Danger, dark, hairline, item.Run));
+        }
+
+        return row;
+    }
+
+    private Button BuildQuickChip(string label, string glyph, string? shortcut, bool danger, bool dark, Brush hairline, Action onClick)
+    {
+        var ink = danger ? Theme.Critical() : Theme.PrimaryText();
+        var iconInk = danger ? Theme.Critical() : Theme.SecondaryText();
+        var line = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        line.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12.5, Foreground = iconInk, VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ink,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var surface = SettingsUi.BoxBackground();
+        var hover = new SolidColorBrush(dark ? Color.FromArgb(255, 0x24, 0x24, 0x2A) : Color.FromArgb(255, 0xF1, 0xF1, 0xF5));
+        var pressed = new SolidColorBrush(dark ? Color.FromArgb(255, 0x2B, 0x2B, 0x32) : Color.FromArgb(255, 0xE7, 0xE7, 0xEC));
+
+        var button = new Button
+        {
+            Content = line,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(8, 7, 8, 7),
+            MinHeight = 32,
+            CornerRadius = new CornerRadius(8),
+            Background = surface,
+            BorderBrush = hairline,
+            BorderThickness = new Thickness(1),
+            AllowFocusOnInteraction = false,
+            UseSystemFocusVisuals = false,
+        };
+        button.Resources["ButtonBackground"] = surface;
+        button.Resources["ButtonBackgroundPointerOver"] = hover;
+        button.Resources["ButtonBackgroundPressed"] = pressed;
+        button.Resources["ButtonBorderBrush"] = hairline;
+        button.Resources["ButtonBorderBrushPointerOver"] = hairline;
+        button.Resources["ButtonBorderBrushPressed"] = hairline;
+        Motion.PressScale(button);
+
+        var index = _navButtons.Count;
+        button.Click += (_, _) => onClick();
+        button.GotFocus += (_, _) => _selection = index;
+        ToolTipService.SetToolTip(button, shortcut is not null ? $"{label}  {shortcut}" : label);
+        AutomationProperties.SetName(button, label);
+        _navButtons.Add(button);
+        return button;
+    }
+
+    private Border BuildFooter(bool dark, Brush hairline)
+    {
+        var bar = new Grid
+        {
+            Height = 42,
+            Padding = new Thickness(14, 0, 10, 0),
+        };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        bar.Children.Add(BuildFooterStatus(dark));
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(FooterButton(T("设置"), "Ctrl+,", T("设置"), () => ShellRuntime.Instance?.ShowSettings(welcome: false)));
+        actions.Children.Add(FooterButton(T("退出"), "Ctrl+Q", T("退出 JieTu"), Quit));
+        Grid.SetColumn(actions, 1);
+        bar.Children.Add(actions);
+
+        return new Border
+        {
+            Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x10, 0x10, 0x13) : Color.FromArgb(255, 0xEF, 0xEF, 0xF2)),
+            BorderBrush = hairline,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 12, 12),
+            Child = bar,
+        };
+    }
+
+    private UIElement BuildFooterStatus(bool dark)
+    {
+        if (AppUpdater.Status == UpdateStatus.Downloading)
+        {
+            var pct = (int)Math.Round(AppUpdater.Progress * 100);
+            return UpdatePill(T("正在下载更新 {0}%", pct), dark, () =>
+            {
+                HideSelf(restoreForeground: false);
+                ShellRuntime.Instance?.ShowSettings(welcome: false, page: "about");
+            });
+        }
+
+        if (AppUpdater.Status == UpdateStatus.Installing)
+        {
+            return UpdatePill(T("正在安装更新…"), dark, () =>
+            {
+                HideSelf(restoreForeground: false);
+                ShellRuntime.Instance?.ShowSettings(welcome: false, page: "about");
+            });
+        }
+
+        if (AppUpdater.Latest is { } rel)
+        {
+            return UpdatePill(T("发现 v{0} · 更新", rel.Version), dark, () =>
+            {
+                HideSelf(restoreForeground: false);
+                ShellRuntime.Instance?.ShowSettings(welcome: false, page: "about");
+            });
+        }
+
+        var onCount = Features.Listed.Count(Features.IsOn);
+        var statusText = TranslateCoordinator.HasEnabledAiService
+            ? T("AI 翻译就绪 · {0} 项运行中", onCount)
+            : T("{0} 项核心功能运行中", onCount);
+
+        var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        status.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            Fill = Theme.Success(),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        status.Children.Add(new TextBlock
+        {
+            Text = statusText,
+            FontSize = 11.5,
+            Foreground = Theme.SecondaryText(),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return status;
+    }
+
+    private static Button UpdatePill(string label, bool dark, Action onClick)
+    {
+        var accent = Theme.Value(0x059669, 0x34D399);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = new SolidColorBrush(accent), VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(accent),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var fill = new SolidColorBrush(Color.FromArgb(dark ? (byte)38 : (byte)26, accent.R, accent.G, accent.B));
+        var hover = new SolidColorBrush(Color.FromArgb(dark ? (byte)54 : (byte)40, accent.R, accent.G, accent.B));
+        var button = new Button
+        {
+            Content = content,
+            Padding = new Thickness(9, 4, 9, 4),
+            MinHeight = 24,
+            CornerRadius = new CornerRadius(999),
+            Background = fill,
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            AllowFocusOnInteraction = false,
+            IsTabStop = false,
+        };
+        button.Resources["ButtonBackground"] = fill;
+        button.Resources["ButtonBackgroundPointerOver"] = hover;
+        button.Resources["ButtonBackgroundPressed"] = hover;
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private Button FooterButton(string title, string key, string automationName, Action run)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        content.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
+            Foreground = Theme.SecondaryText(),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var cap = KeyCap.Create(key);
+        AutomationProperties.SetAccessibilityView(cap, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        content.Children.Add(cap);
+
+        var button = new Button
+        {
+            Content = content,
+            Padding = new Thickness(6, 3, 6, 3),
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            AllowFocusOnInteraction = false,
+            IsTabStop = false,
+        };
+        SettingsUi.Plain(button,
+            Theme.Brush("Kitty.Fill.Hover", Theme.Argb(14, 128, 128, 128)),
+            Theme.Brush("Kitty.Fill.Selected", Theme.Argb(24, 128, 128, 128)));
         AutomationProperties.SetName(button, automationName);
         button.Click += (_, _) =>
         {
@@ -833,75 +910,42 @@ internal sealed partial class HomePanel : Window
         return button;
     }
 
-    // ---- 选中、按键、执行
-
-    private void Select(int index, MotionCurve curve = MotionCurve.Snap)
+    private static string? ShortcutFor(string action)
     {
-        if (index < 0 || index >= _tileViews.Count)
+        var shortcut = ShellRuntime.Instance?.HotKeys.ShortcutFor(action);
+        return string.IsNullOrWhiteSpace(shortcut) ? null : shortcut;
+    }
+
+    private void RunAction(string actionId)
+    {
+        var runtime = ShellRuntime.Instance;
+        HideSelf(restoreForeground: true);
+        Log.Info($"home.run {actionId}");
+        ShellRuntime.Settled(actionId, () => runtime?.RunAction(actionId));
+    }
+
+    private void Select(int index)
+    {
+        if (index < 0 || index >= _navButtons.Count)
         {
             return;
         }
 
         _selection = index;
-        ShowSelection(curve);
-        _tileViews[index].Focus(FocusState.Keyboard);
+        _navButtons[index].Focus(FocusState.Keyboard);
     }
 
-    /// <summary>自检（HomeSlideProbe）：照方向键挪一格选中，不发按键。</summary>
-    internal static void ProbeMove(HomeMove direction)
+    private void RefocusSelection()
     {
-        if (_instance is not { _visible: true } panel)
+        if (_selection is { } index && index < _navButtons.Count)
         {
-            return;
+            _navButtons[index].Focus(FocusState.Keyboard);
         }
-
-        if (HomeLayout.Moved(panel._selection, direction, HomeLayout.Rows(panel._sections)) is { } next)
+        else
         {
-            panel.Select(next);
+            _keys.Focus(FocusState.Programmatic);
         }
     }
-
-    /// <summary>
-    /// 高亮挪到选中的那一格：刚排出来（打开、重排）时直接落位，之后在格子间滑（键盘驱动的选中高亮用 Snap，按住连发、减弱动态效果时直接跳）。
-    /// 没有选中时藏起来。
-    /// </summary>
-    private void ShowSelection(MotionCurve curve = MotionCurve.Snap)
-    {
-        if (_highlight is not { } highlight)
-        {
-            return;
-        }
-
-        // 选中的那格再悬停不叠一层底（mac 选中只铺 selectedFill）
-        var hover = HoverColor;
-        for (var tile = 0; tile < _hoverFills.Count; tile++)
-        {
-            _hoverFills[tile].Color = tile == _selection ? Colors.Transparent : hover;
-        }
-
-        if (_selection is not { } index || index < 0 || index >= _tiles.Count)
-        {
-            highlight.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var (x, y, height) = HomeLayout.TileOrigin(_sections, index, _tileHeight);
-        // 没有快捷键的那一行矮一截：高亮跟着这一行的高（mac 的高亮就是那一格的底）
-        highlight.Height = height;
-        var appearing = highlight.Visibility != Visibility.Visible;
-        highlight.Visibility = Visibility.Visible;
-        Motion.SlideTo(highlight, x, y, appearing ? MotionCurve.Instant : curve);
-    }
-
-    /// <summary>开着的时候录屏 / 录音开始、停止：格子跟着换名字（「录屏」⇄「停止录屏」），选中留在原来那一格。</summary>
-    private void OnRecordingChanged()
-        => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_visible)
-            {
-                Refresh();
-            }
-        });
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -914,7 +958,6 @@ internal sealed partial class HomePanel : Window
             return;
         }
 
-        // Ctrl+Q 退出（mac 面板里 ⌘Q，同底栏「退出」的键帽）：只认单按 Ctrl
         if (control && e.Key == VirtualKey.Q && !IsDown(VirtualKey.Shift) && !IsDown(VirtualKey.Menu))
         {
             e.Handled = true;
@@ -923,7 +966,6 @@ internal sealed partial class HomePanel : Window
             return;
         }
 
-        // Ctrl+W 收起（mac 每块浮层都认 ⌘W，同启动器）：只认单按 Ctrl
         if (control && e.Key == VirtualKey.W && !IsDown(VirtualKey.Shift) && !IsDown(VirtualKey.Menu))
         {
             e.Handled = true;
@@ -936,85 +978,35 @@ internal sealed partial class HomePanel : Window
             return;
         }
 
-        HomeMove? move = e.Key switch
-        {
-            VirtualKey.Left => HomeMove.Left,
-            VirtualKey.Right => HomeMove.Right,
-            VirtualKey.Up => HomeMove.Up,
-            VirtualKey.Down => HomeMove.Down,
-            VirtualKey.Tab => IsDown(VirtualKey.Shift) ? HomeMove.Left : HomeMove.Right,
-            _ => null,
-        };
-        if (move is { } direction)
+        if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            if (HomeLayout.Moved(_selection, direction, HomeLayout.Rows(_sections)) is { } next)
-            {
-                Select(next, e.KeyStatus.WasKeyDown ? MotionCurve.Instant : MotionCurve.Snap);
-            }
-
+            HideSelf(restoreForeground: true);
             return;
         }
 
-        switch (e.Key)
-        {
-            // 格子有焦点时 Enter / 空格由按钮自己点（Click → Run）；这里接的是还没选中的时候。
-            case VirtualKey.Enter or VirtualKey.Space:
-                e.Handled = true;
-                if (_selection is { } index)
-                {
-                    Run(index);
-                }
-
-                break;
-            case VirtualKey.Escape:
-                e.Handled = true;
-                HideSelf(restoreForeground: true);
-                break;
-        }
-    }
-
-    private void Run(int index)
-    {
-        if (index < 0 || index >= _tiles.Count)
+        if (_navButtons.Count == 0)
         {
             return;
         }
 
-        var tile = _tiles[index];
-        var runtime = ShellRuntime.Instance;
-        HideSelf(restoreForeground: true);
-        Log.Info($"home.run {tile.Id}");
-        switch (tile.Id)
+        int? next = e.Key switch
         {
-            case HomeTiles.PinsToggle:
-                PinHost.ToggleHidden();
-                break;
-            case HomeTiles.PinsClose:
-                PinHost.CloseAllByUser();
-                break;
-            case HomeTiles.StopPasteQueue:
-                PasteQueueHost.StopByUser();
-                break;
-            default:
-                ShellRuntime.Settled(tile.Id, () => runtime?.RunAction(tile.Id));
-                break;
+            VirtualKey.Right => _selection is { } c ? Math.Min(c + 1, _navButtons.Count - 1) : 0,
+            VirtualKey.Left => _selection is { } c ? Math.Max(c - 1, 0) : 0,
+            VirtualKey.Down => _selection is { } c ? Math.Min(c + 2, _navButtons.Count - 1) : 0,
+            VirtualKey.Up => _selection is { } c ? Math.Max(c - 2, 0) : 0,
+            VirtualKey.Tab => IsDown(VirtualKey.Shift)
+                ? (_selection is { } c ? (c - 1 + _navButtons.Count) % _navButtons.Count : _navButtons.Count - 1)
+                : (_selection is { } c2 ? (c2 + 1) % _navButtons.Count : 0),
+            _ => null,
+        };
+        if (next is { } target)
+        {
+            e.Handled = true;
+            Select(target);
         }
     }
 
-    /// <summary>退出（底栏「退出」、Ctrl+Q）：有下好的更新就装上再退。</summary>
     private static void Quit() => ShellRuntime.Instance?.Exit(installUpdate: true);
-
-    /// <summary>开关切完重排了一遍：键盘选着的那格接着有焦点，不然焦点回到收按键的那层。</summary>
-    private void RefocusSelection()
-    {
-        if (_selection is { } index && index < _tileViews.Count)
-        {
-            _tileViews[index].Focus(FocusState.Keyboard);
-        }
-        else
-        {
-            _keys.Focus(FocusState.Programmatic);
-        }
-    }
 }

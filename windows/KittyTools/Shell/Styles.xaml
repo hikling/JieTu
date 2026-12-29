@@ -106,7 +106,7 @@
 
     <!-- 圆角（Plan B 曜石石墨） -->
     <CornerRadius x:Key="Kitty.Corner.Window">12</CornerRadius>
-    <CornerRadius x:Key="Kitty.Corner.Card">10</CornerRadius>
+    <CornerRadius x:Key="Kitty.Corner.Card">12</CornerRadius>
     <CornerRadius x:Key="Kitty.Corner.Control">6</CornerRadius>
     <CornerRadius x:Key="Kitty.Corner.Capsule">999</CornerRadius>
 
