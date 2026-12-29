@@ -1025,8 +1025,6 @@ internal static class SettingsUi
         }
 
         row.PointerEntered += (_, _) => Hover(true);
-        // 说明收起来时指针可能还在行上，那一下没有 PointerEntered
-        row.PointerMoved += (_, _) => Hover(true);
         row.PointerExited += (_, _) => Hover(false);
         row.PointerCanceled += (_, _) => Hover(false);
         info.GotFocus += (_, _) =>

@@ -94,7 +94,7 @@ jobs:
           }
           Write-Host "Using ISCC: $iscc"
 
-          $version = "1.2.0"
+          $version = "1.2.1"
           $stageDir = (Resolve-Path "dist/JieTu").Path
           New-Item -ItemType Directory -Force artifacts | Out-Null
           $outDir = (Resolve-Path "artifacts").Path
@@ -111,8 +111,8 @@ jobs:
       - name: Upload Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JieTu-1.2.0-windows-x64-setup
-          path: artifacts/JieTu-1.2.0-windows-x64-setup.exe
+          name: JieTu-1.2.1-windows-x64-setup
+          path: artifacts/JieTu-1.2.1-windows-x64-setup.exe
           retention-days: 30
 
       - name: Publish Release Asset
@@ -120,29 +120,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.2.0"
-          $setup = "artifacts/JieTu-1.2.0-windows-x64-setup.exe"
+          $tag = "v1.2.1"
+          $setup = "artifacts/JieTu-1.2.1-windows-x64-setup.exe"
           $notes = @"
-          ### JieTu v1.2.0（Windows x64 安装版）
+          ### JieTu v1.2.1（Windows x64 修复与性能升级版）
 
-          本次为里程碑式体验大更新：**纯 AI 截图原位盖图翻译**、**全新曜石石墨快捷控制台**、**零卡顿设置中心**，以及**应用内一键自动更新**（装完本版后，未来升级再也不用手动来 GitHub 下载）。
+          本次重点修复 `v1.2.0` 的图标渲染异常与设置页卡顿问题，**已安装 v1.2.0 的用户可直接打开「设置 › 关于 › 检查更新」一键自动升级**！
 
-          **v1.2.0 重点更新：**
-          - **纯 AI 原位盖回原图翻译（默认开启）**：截图翻译直接由视觉 AI 识别任意国家语言并定位每个文字块坐标，结合像素墨迹微调把译文精准盖在原文上方；零本地 Windows OCR 依赖，支持日/韩/俄/泰/阿/欧语全语种，并支持一键切回原文对照、钉图或保存
-          - **全新 JieTu 快捷控制台**：彻底告别双击图标弹出的简陋亚克力方格，重制为实底曜石石墨控制台（品牌顶栏 + 2×2 核心 Bento 卡片 + 快捷键帽 + 快捷工具区 + 实时状态与更新底栏）
-          - **设置界面重塑 & 彻底告别卡顿**：移除 WinUI 紧凑挤压样式、统一单色侧栏导航图标、700px 居中阅读列宽与舒展卡片；移除人为 16ms 切换延迟与分批闪烁，启用 7 大核心页全内存常驻缓存，实现 0ms 瞬切与秒开
-          - **应用内一键自动更新**：支持启动静默检测 GitHub Releases 新版本（可在「设置 › 通用」开关），在「设置 › 关于」一键查看进度、校验安装包、静默覆盖升级并在完成后自动重启 JieTu
+          **v1.2.1 重点修复：**
+          - **修复矢量图标显示为「F1 M」及坐标字符**：快捷控制台 2×2 卡片、快捷工具胶囊与设置侧栏全部改用真矢量 `Path` 图标渲染；修复胶囊圆角压扁变形、Win10 100% 缩放下文字模糊及设置页头分割线
+          - **彻底解决设置页卡顿（真·优化）**：
+            - 将剪贴板/快捷键页原本在 UI 线程同步遍历 200+ 系统进程并读盘的 `RunningApps()` 改为点击「+」时后台懒加载，建页耗时从 `100ms` 降至 `<10ms`
+            - 将通用页备份目录扫盘移至后台线程，并缓存应用图标 PNG 字节
+            - 修复首次改设置误触发全量主题重绘，修复截图/翻译写运行时状态时误清空 7 大设置页缓存，切页稳定命中 0ms 缓存
+            - 跳过空搜索时的侧栏全文检索，并移除设置卡片滚动时的逐像素 `PointerMoved` 事件回调
 
-          **安装方式：**
-          下载下方单文件安装程序 `JieTu-1.2.0-windows-x64-setup.exe`，双击直接覆盖升级（自动保留所有设置与历史数据）。
+          **安装/升级方式：**
+          - 已装 `v1.2.0`：直接在 JieTu「设置 › 关于」点击「检查更新 → 立即下载并安装」即可静默覆盖并自动重启。
+          - 手动安装：下载下方 `JieTu-1.2.1-windows-x64-setup.exe` 双击覆盖升级。
           "@ -replace '(?m)^          ', ''
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup --clobber --repo ${{ github.repository }}
-            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.2.0 (Windows x64)" --notes $notes
+            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.2.1 (Windows x64)" --notes $notes
           } else {
             gh release create $tag $setup `
               --repo ${{ github.repository }} `
-              --title "JieTu v1.2.0 (Windows x64)" `
+              --title "JieTu v1.2.1 (Windows x64)" `
               --notes $notes
           }

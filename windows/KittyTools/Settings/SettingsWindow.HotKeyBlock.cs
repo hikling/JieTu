@@ -17,14 +17,13 @@ internal sealed partial class SettingsWindow
         var known = SettingsDefaults.DefaultHotKeys.Select(definition => definition.Action).ToList();
         var sections = VisibleHotKeySections().ToList();
         var shown = sections.SelectMany(section => section.Actions).ToList();
-        var running = RunningApps();
         var listName = T("在这些应用里停用");
         var stored = settings.HotKeyBlockedApps;
         _page.ListReplaced = () => !ReferenceEquals(settings.HotKeyBlockedApps, stored);
         var blocks = HotKeyBlock.List(stored);
         var has = blocks.Select(block => block.Exe).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _content.Children.Add(Anchor("hotkeys.blocked", (FrameworkElement)SettingsUi.Section(listName, null, null,
-            ListEditBar(listName, AddAppButton(running, has, Add, T("停用快捷键")), T("移除所选的程序")))));
+            ListEditBar(listName, AddAppButton(has, Add, T("停用快捷键")), T("移除所选的程序")))));
 
         void Store(Func<List<HotKeyBlock>, List<HotKeyBlock>> edit)
         {
@@ -35,6 +34,7 @@ internal sealed partial class SettingsWindow
         }
 
         var rows = new List<Border>();
+        var rowBindings = new List<(string Exe, Border Icon, TextBlock Name)>();
         foreach (var block in blocks)
         {
             var exe = block.Exe;
@@ -65,12 +65,18 @@ internal sealed partial class SettingsWindow
             }
 
             scope.Flyout = menu;
-            var (row, title) = AppListRow(exe, running, scope);
+            var (row, title, icon, nameBlock) = AppListRowLazy(exe, scope);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(scope, T("「{0}」里停用哪些快捷键", title));
             // 「−」和 Delete 走这一项（ListEditBar / ListKey 认「删除」）
             SettingsUi.RememberAction(row, T("删除"), true, () => Store(current =>
                 current.Where(item => !string.Equals(item.Exe, exe, StringComparison.OrdinalIgnoreCase)).ToList()));
             rows.Add(row);
+            rowBindings.Add((exe, icon, nameBlock));
+        }
+
+        if (rowBindings.Count > 0)
+        {
+            _ = PopulateAppRowDetailsAsync(rowBindings);
         }
 
         // 空着时框里一行次要字（mac 列表里的那一行）

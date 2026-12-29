@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "1.2.1",
+      "date": "2026-12-29",
+      "summary": "修复快捷控制台与设置侧栏矢量图标乱码/文字模糊及胶囊变形问题，并彻底根除设置切页同步扫进程与反复重建缓存导致的卡顿。",
+      "summaryEn": "Fixed broken SVG path text in Command Center and Settings sidebar icons, crisp integer typography on 100% DPI Windows 10, and eliminated UI-thread process enumeration and cache invalidation lag.",
+      "items": [
+        {
+          "type": "fix",
+          "scope": "图标与界面",
+          "scopeEn": "Icons & UI",
+          "text": "修复 FeatureIcons 矢量路径被错当成 FontIcon 导致快捷控制台和设置侧栏显示「F1 M」及坐标字符的严重问题，全部改为真矢量单色图标渲染；修复胶囊圆角变形、Win10 100% DPI 小数字号模糊及设置页头分割线",
+          "textEn": "Fixed FeatureIcons SVG paths rendering as raw text (“F1 M…”) in Command Center and Settings sidebar via true vector Path rendering; fixed squashed pills, blurry fractional font sizes, and pinned header separator"
+        },
+        {
+          "type": "perf",
+          "scope": "设置流畅度",
+          "scopeEn": "Settings Performance",
+          "text": "根除剪贴板/快捷键页在 UI 线程同步遍历 200+ 系统进程与读盘版本信息导致的 100ms 卡顿（改为点开「+」时后台懒加载）；修复首次改设置误触发全量主题重绘与截图/翻译误清空 7 大设置页缓存，切页真正实现 0ms 瞬切",
+          "textEn": "Moved running-process and backup disk scans off the UI thread (dropping Clipboard build from 100ms to <10ms), prevented unrelated runtime saves from wiping cached Settings pages, and removed per-pixel PointerMoved overhead while scrolling"
+        }
+      ]
+    },
+    {
       "version": "1.2.0",
       "date": "2026-12-29",
       "summary": "纯 AI 截图原位盖图翻译、全新曜石石墨快捷控制台与零卡顿设置中心，并内置 GitHub Releases 一键自动检查/静默覆盖更新。",

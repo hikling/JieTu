@@ -68,6 +68,47 @@ internal static class KindTile
         };
     }
 
+    /// <summary>
+    /// 单色矢量图标（同时兼容 FeatureIcons 的 "F1 M..." 路径数据和 Glyphs 的 Segoe 码点），
+    /// 返回控件本体与动态换色回调，彻底避免把路径字符串错塞进 FontIcon。
+    /// </summary>
+    internal static (FrameworkElement View, Action<Brush> SetBrush) MonoIcon(string glyph, double size, Brush brush)
+    {
+        if (!glyph.StartsWith("F1 ", StringComparison.Ordinal))
+        {
+            var icon = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = size,
+                Foreground = brush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            return (icon, b => icon.Foreground = b);
+        }
+
+        var path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = Geometry(glyph),
+            Fill = brush,
+            Width = 24,
+            Height = 24,
+            Stretch = Stretch.None,
+        };
+        var box = new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Child = path,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return (box, b => path.Fill = b);
+    }
+
+    internal static FrameworkElement MonoIcon(string glyph, double size, Color color)
+        => MonoIcon(glyph, size, new SolidColorBrush(color)).View;
+
     // 解析过的路径数据（最多 26 个图标）；Geometry 不能被几个 Path 共用，每个色块照样新建一份。
     private static readonly Dictionary<string, PathDataResult> Parsed = new(StringComparer.Ordinal);
 

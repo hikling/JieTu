@@ -170,18 +170,18 @@ internal sealed partial class SettingsWindow : Window
         Title = T("{0} 设置", Paths.ProductName);
         _page = new PageForm();
         _content = _page.Content;
-        // 表单那一栏：左右 24（超宽屏下由 PageForm.Content MaxWidth=700 自动居中留白）
+        // 表单那一栏：左右 24（超宽屏下由 PageForm.Content MaxWidth=720 自动居中留白）
         _scroll = new ScrollViewer
         {
             Content = _content,
             Padding = new Thickness(24, 14, 16, 28),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        // 页头与表单保持一致的 700 DIP 居中列宽
+        // 页头与表单保持一致的 720 DIP 居中列宽，底部由 _pinnedHost 画发丝分隔线
         _pinned = new StackPanel
         {
-            Padding = new Thickness(24, 14, 24, 2),
-            MaxWidth = 748,
+            Padding = new Thickness(24, 12, 24, 12),
+            MaxWidth = 768,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
 
@@ -233,13 +233,13 @@ internal sealed partial class SettingsWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _hwnd = (Windows.Win32.Foundation.HWND)hwnd;
         var scale = PInvoke.GetDpiForWindow(_hwnd) / 96.0;
-        // 曜石石墨舒展默认尺寸（860 × 640），最小尺寸 740 × 500
-        _width = (int)Math.Round(860 * scale);
-        _height = (int)Math.Round(640 * scale);
+        // 曜石石墨舒展默认尺寸（880 × 650），最小尺寸 760 × 500
+        _width = (int)Math.Round(880 * scale);
+        _height = (int)Math.Round(650 * scale);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(_width, _height));
         if (AppWindow.Presenter is OverlappedPresenter overlapped)
         {
-            overlapped.PreferredMinimumWidth = (int)Math.Round(740 * scale);
+            overlapped.PreferredMinimumWidth = (int)Math.Round(760 * scale);
             overlapped.PreferredMinimumHeight = (int)Math.Round(500 * scale);
         }
 
@@ -463,7 +463,30 @@ internal sealed partial class SettingsWindow : Window
 
     private List<TranslateServiceConfig>? _shownServices;
 
-    /// <summary>设置在别处被存了（不是外观 / 强调色 / 功能开关变了）：窗口不在前台时记一下，切回来再重建。</summary>
+    private string _externalSignature = ExternalSettingsSignature();
+
+    private static string ExternalSettingsSignature()
+    {
+        var s = SettingsService.Current;
+        return $"{s.CopyTranslate}|{s.TranslateScreenshotOverlay}|{s.ClipboardWinV}|{s.AutoCheckUpdates}|{s.Language}|" +
+               string.Concat(Enum.GetValues<Feature>().Select(f => Features.IsOn(f) ? '1' : '0'));
+    }
+
+    /// <summary>强制清空页缓存（功能总开关改变或外部导入/重置后调用）。</summary>
+    public void InvalidateAllPages()
+    {
+        _externalSignature = ExternalSettingsSignature();
+        DropParked();
+        if (!_active)
+        {
+            _stale = true;
+        }
+    }
+
+    /// <summary>
+    /// 设置在别处被存了：截图保存上次区域、翻译保存语种等高频运行时写入不再误清空 7 大设置页缓存，
+    /// 仅当设置可见项真正从外部变化时才使缓存失效。
+    /// </summary>
     public void MarkStale()
     {
         if (_savingOwn)
@@ -471,11 +494,17 @@ internal sealed partial class SettingsWindow : Window
             return;
         }
 
-        // 切走时放着的那一页是照存之前的值建的：设置存过一次就不能再原样挂回来
-        DropParked();
         _page.Status?.Invoke();
+        var signature = ExternalSettingsSignature();
+        if (signature == _externalSignature)
+        {
+            return;
+        }
+
+        _externalSignature = signature;
         if (!_active)
         {
+            DropParked();
             _stale = true;
         }
     }
@@ -793,16 +822,22 @@ internal sealed partial class SettingsWindow : Window
         return image;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte[]> AppIconCache = new();
+
     private static async Task LoadAppIconAsync(Image image, double scale, double size)
     {
-        // ico 里 64 往上只有 256 一档（windows/tools/app-icon.swift）。要的像素超过 64 时直接取 256 那张、交给 XAML 缩小；
-        // 按原尺寸要的话（关于页 128），系统挑离得最近的 64 那张放大两倍，很糊（2026-10-30 用户真机报的）。
-        // 直接从 exe 取（LoadPngFromIconFile）：LoadPng 对 exe 拿不到图标位置，一律是 32 那张放大，这个修复原来没生效。
-        // ponytail: 超过 256 像素（128 的图标在 250% 缩放下）还是从 256 放大，到时候 ico 加一档 512。
         var pixels = MonitorLayout.Pixels(size, Math.Max(1.0, scale));
-        var png = await Task.Run(() => ShellIcons.LoadPngFromIconFile(Paths.ExecutablePath, 0, pixels > 64 ? 256 : pixels));
+        var key = pixels > 64 ? 256 : pixels;
+        if (AppIconCache.TryGetValue(key, out var cached))
+        {
+            image.Source = IconSource(cached);
+            return;
+        }
+
+        var png = await Task.Run(() => ShellIcons.LoadPngFromIconFile(Paths.ExecutablePath, 0, key));
         if (png is { Length: > 0 })
         {
+            AppIconCache[key] = png;
             image.Source = IconSource(png);
         }
     }
@@ -999,12 +1034,17 @@ internal sealed partial class SettingsWindow : Window
         AddAdvancedRow("general");
     }
 
-    /// <summary>「权限 ›」「同步 ›」「备份与导出导入 ›」三行推进行（mac GeneralTab.subpageRows）：行尾写现在的状态。</summary>
+    private static SettingsSummary.RowValue? _cachedBackupValue;
+
+    /// <summary>「权限 ›」「备份与导出导入 ›」两行推进行：避免在 UI 线程同步扫盘。</summary>
     private void AddGeneralSubpageRows(int missing)
     {
         AddSubpageRow(T("权限"), string.Empty, () => OpenSubpage("general", "permissions"),
             new SettingsSummary.RowValue(PermissionsValue(missing), missing > 0));
-        AddSubpageRow(T("备份与导出导入"), string.Empty, () => OpenSubpage("general", "backup"), BackupValue());
+        var initial = _cachedBackupValue ?? SettingsSummary.Backup(SettingsService.Current.DailyBackup, null,
+            ArchiveService.DailyProblem is not null || ArchiveService.CopyProblem is not null, DateTime.Now);
+        AddSubpageRow(T("备份与导出导入"), string.Empty, () => OpenSubpage("general", "backup"), initial);
+        _ = Task.Run(() => _cachedBackupValue = BackupValue());
     }
 
     /// <summary>
@@ -2189,18 +2229,17 @@ internal sealed partial class SettingsWindow : Window
     /// </summary>
     private void AddAppList(string id, string title, string? info, Func<List<string>> read, string page, string empty, string commit)
     {
-        var running = RunningApps();
         var listName = T("程序名单");
         var apps = read();
         _page.ListReplaced = () => !ReferenceEquals(read(), apps);
         var has = apps.ToHashSet(StringComparer.OrdinalIgnoreCase);
         _content.Children.Add(Anchor(id, (FrameworkElement)SettingsUi.Section(title, null, info,
-            ListEditBar(listName, AddAppButton(running, has, Add, commit), T("移除所选的程序")))));
+            ListEditBar(listName, AddAppButton(has, Add, commit), T("移除所选的程序")))));
         var rows = new List<Border>();
+        var rowBindings = new List<(string Exe, Border Icon, TextBlock Name)>();
         foreach (var app in apps)
         {
-            var (row, _) = AppListRow(app, running);
-            // 「−」和 Delete 走这一项（ListEditBar / ListKey 认「删除」）
+            var (row, _, icon, nameBlock) = AppListRowLazy(app);
             SettingsUi.RememberAction(row, T("删除"), true, () =>
             {
                 read().RemoveAll(value => string.Equals(value, app, StringComparison.OrdinalIgnoreCase));
@@ -2208,9 +2247,14 @@ internal sealed partial class SettingsWindow : Window
                 BuildPage(page);
             });
             rows.Add(row);
+            rowBindings.Add((app, icon, nameBlock));
         }
 
-        // 空着时框里一行次要字（mac 列表里的那一行）
+        if (rowBindings.Count > 0)
+        {
+            _ = PopulateAppRowDetailsAsync(rowBindings);
+        }
+
         _content.Children.Add(rows.Count == 0
             ? (UIElement)SettingsUi.Row(new TextBlock { Text = empty, Foreground = Theme.SecondaryText() }, vertical: 8)
             : ReorderableList(rows, listName, null));
@@ -2230,25 +2274,16 @@ internal sealed partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>
-    /// 名单里一个程序的一行（mac AppListRow，行高 36）：16 的图标 + 名字（trailing 放在右边：停用快捷键那一行的「停哪些」）；悬停看 exe 名。
-    /// 行里垫一块藏着的选中底（四边各缩 4、圆角 5，mac List 选中的样子），PickListRow 点到哪一行就露哪一行的。
-    /// </summary>
-    private (Border Row, string Title) AppListRow(string exe, List<(string Path, string Name)> running, FrameworkElement? trailing = null)
+    /// <summary>无阻塞建名单行（0ms，不枚举进程也不读盘）；有条目时再在后台异步补图标与显示名。</summary>
+    private (Border Row, string Title, Border Icon, TextBlock Name) AppListRowLazy(string exe, FrameworkElement? trailing = null)
     {
-        var path = running.FirstOrDefault(item => string.Equals(Path.GetFileName(item.Path), exe, StringComparison.OrdinalIgnoreCase)).Path;
         var line = new Grid { ColumnSpacing = 8 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var icon = new Border { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Child = new FontIcon { Glyph = "\uE7C3", FontSize = 14, Foreground = Theme.SecondaryText() } };
-        if (path is not null)
-        {
-            _ = LoadAppIconAsync(icon, path);
-        }
-
         line.Children.Add(icon);
-        var title = path is null ? Path.GetFileNameWithoutExtension(exe) : AppDisplayName(path);
+        var title = Path.GetFileNameWithoutExtension(exe);
         var name = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
         Grid.SetColumn(name, 1);
         line.Children.Add(name);
@@ -2263,29 +2298,67 @@ internal sealed partial class SettingsWindow : Window
         AddPickedMark(row);
         ToolTipService.SetToolTip(row, exe);
         AutomationProperties.SetName(row, T("{0}，{1}", title, exe));
-        return (row, title);
+        return (row, title, icon, name);
     }
 
-    /// <summary>名单标题右边「+」的菜单：正在运行的程序（已经在名单里的灰着，同 mac）+「浏览 exe…」（能多选，按钮上写 commit）。</summary>
-    private Button AddAppButton(List<(string Path, string Name)> running, IReadOnlySet<string> has, Action<string> add, string commit)
+    private async Task PopulateAppRowDetailsAsync(List<(string Exe, Border Icon, TextBlock Name)> bindings)
+    {
+        var running = await GetRunningAppsAsync();
+        if (IsClosed)
+        {
+            return;
+        }
+
+        foreach (var (exe, icon, nameBlock) in bindings)
+        {
+            var match = running.FirstOrDefault(item => string.Equals(Path.GetFileName(item.Path), exe, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(match.Path))
+            {
+                continue;
+            }
+
+            nameBlock.Text = match.Name;
+            _ = LoadAppIconAsync(icon, match.Path);
+        }
+    }
+
+    /// <summary>名单标题右边「+」的菜单：仅在真正点开「+」时才在后台线程枚举正在运行的程序，彻底根除切页 100ms 卡顿。</summary>
+    private Button AddAppButton(IReadOnlySet<string> has, Action<string> add, string commit)
     {
         var button = new Button();
         AutomationProperties.SetName(button, T("添加程序"));
         ToolTipService.SetToolTip(button, T("添加程序"));
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         var runningMenu = new MenuFlyoutSubItem { Text = T("正在运行的程序") };
-        foreach (var (path, name) in running.Take(40))
+        runningMenu.Items.Add(new MenuFlyoutItem { Text = T("加载中…"), IsEnabled = false });
+        menu.Opening += async (_, _) =>
         {
-            var item = new MenuFlyoutItem { Text = name, IsEnabled = !has.Contains(Path.GetFileName(path)) };
-            item.Click += (_, _) => add(path);
-            runningMenu.Items.Add(item);
-        }
+            try
+            {
+                var running = await GetRunningAppsAsync();
+                if (IsClosed)
+                {
+                    return;
+                }
 
-        if (runningMenu.Items.Count == 0)
-        {
-            runningMenu.Items.Add(new MenuFlyoutItem { Text = T("（没有找到）"), IsEnabled = false });
-        }
+                runningMenu.Items.Clear();
+                foreach (var (path, name) in running.Take(40))
+                {
+                    var item = new MenuFlyoutItem { Text = name, IsEnabled = !has.Contains(Path.GetFileName(path)) };
+                    item.Click += (_, _) => add(path);
+                    runningMenu.Items.Add(item);
+                }
 
+                if (runningMenu.Items.Count == 0)
+                {
+                    runningMenu.Items.Add(new MenuFlyoutItem { Text = T("（没有找到）"), IsEnabled = false });
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"settings.running-apps-failed {ex.GetType().Name}");
+            }
+        };
         menu.Items.Add(runningMenu);
         var browse = new MenuFlyoutItem { Text = T("浏览 exe…") };
         browse.Click += async (_, _) =>
@@ -2309,6 +2382,22 @@ internal sealed partial class SettingsWindow : Window
         menu.Items.Add(browse);
         button.Flyout = menu;
         return button;
+    }
+
+    private static List<(string Path, string Name)>? _cachedRunningApps;
+    private static long _cachedRunningAppsAt;
+
+    private static async Task<List<(string Path, string Name)>> GetRunningAppsAsync()
+    {
+        if (_cachedRunningApps is { } cached && Environment.TickCount64 - _cachedRunningAppsAt < 10_000)
+        {
+            return cached;
+        }
+
+        var fresh = await Task.Run(RunningApps);
+        _cachedRunningApps = fresh;
+        _cachedRunningAppsAt = Environment.TickCount64;
+        return fresh;
     }
 
     /// <summary>正在运行、有窗口的程序（去重，按显示名排）：给名单的「+」用。</summary>
@@ -3798,8 +3887,8 @@ internal sealed partial class SettingsWindow : Window
         });
         hero.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(999),
-            Padding = new Thickness(12, 4, 12, 4),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 4, 10, 4),
             Margin = new Thickness(0, 2, 0, 4),
             Background = Theme.Brush("Kitty.Fill.Control", Theme.Argb(18, 24, 24, 27)),
             BorderBrush = Theme.Brush("Kitty.Hairline", Theme.Argb(24, 24, 24, 27)),
@@ -3953,7 +4042,7 @@ internal sealed partial class SettingsWindow : Window
             var accent = Theme.Value(0x059669, 0x34D399);
             titleRow.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(999),
+                CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(7, 1, 7, 2),
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = new SolidColorBrush(Color.FromArgb(32, accent.R, accent.G, accent.B)),

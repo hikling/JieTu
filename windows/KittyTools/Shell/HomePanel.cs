@@ -1,5 +1,5 @@
 // JieTu 快捷控制台（托盘左键 / 双击桌面图标 / 全局快捷键打开）：
-// 曜石石墨实底指挥台：品牌顶栏 + 2×2 核心 Bento 卡片（带快捷键帽与状态）+ 快捷工具胶囊区 + 实时状态与更新底栏。
+// 曜石石墨实底指挥台：品牌顶栏 + 2×2 核心 Bento 卡片（真实矢量图标 + 快捷键帽）+ 快捷工具胶囊区 + 实时状态与更新底栏。
 using KittyTools.Core;
 using KittyTools.Infrastructure;
 using KittyTools.Ui;
@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
@@ -25,7 +24,7 @@ namespace KittyTools;
 internal sealed partial class HomePanel : Window
 {
     private const long ReopenGuardMs = 300;
-    private const double PanelWidth = 468;
+    private const double PanelWidth = 464;
 
     private static HomePanel? _instance;
     private static long _hiddenAt;
@@ -50,14 +49,16 @@ internal sealed partial class HomePanel : Window
         {
             Width = PanelWidth,
             Child = _content,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseLayoutRounding = true,
         };
         _keys = new UserControl
         {
             Content = _shell,
             IsTabStop = true,
             UseSystemFocusVisuals = false,
+            UseLayoutRounding = true,
             RequestedTheme = Theme.ElementTheme,
         };
         _keys.KeyDown += OnKeyDown;
@@ -166,38 +167,19 @@ internal sealed partial class HomePanel : Window
             : HotKeyBlocker.FrontBefore;
         _keys.RequestedTheme = Theme.ElementTheme;
         Rebuild(appearing: true);
-        var edge = Place(tray, MeasurePanelHeight());
+        Place(tray, MeasurePanelHeight());
         _visible = true;
-        ElementCompositionPreview.GetElementVisual(_shell).Opacity = 0f;
         WindowReveal.WhenDrawn(this, () =>
         {
             Activate();
             Foreground.Restore(_hwnd);
-        }, () => Enter(edge));
+        });
         DispatcherQueue.TryEnqueue(() => _keys.Focus(FocusState.Programmatic));
         Log.Info($"home.show tray={tray is not null} actions={_navButtons.Count}");
     }
 
-    private void Enter(TaskbarEdge? edge)
+    private void Place((int X, int Y)? tray, double heightDip)
     {
-        if (!_visible)
-        {
-            return;
-        }
-
-        if (edge is null && SettingsService.Current.PanelSqueezeEntrance)
-        {
-            Motion.SqueezeIn(_shell);
-        }
-        else
-        {
-            Motion.Appear(_shell);
-        }
-    }
-
-    private TaskbarEdge? Place((int X, int Y)? tray, double heightDip)
-    {
-        TaskbarEdge? taskbar = null;
         if (tray is { } point)
         {
             if (!Tray.TryGetIconRect(out var left, out var top, out var right, out var bottom))
@@ -217,7 +199,6 @@ internal sealed partial class HomePanel : Window
                 var (originX, originY) = HomeLayout.NearTray(display.Work, edge, left, top, right, bottom, width, height, gap);
                 return new PixelRect(originX, originY, width, height);
             };
-            taskbar = edge;
         }
         else
         {
@@ -228,14 +209,13 @@ internal sealed partial class HomePanel : Window
         }
 
         ApplyHeight(heightDip);
-        return taskbar;
     }
 
     private double MeasurePanelHeight()
     {
         _shell.Measure(new Size(PanelWidth, double.PositiveInfinity));
         var desired = _shell.DesiredSize.Height;
-        return Math.Clamp(Math.Ceiling(desired) + 2, 260, 680);
+        return Math.Clamp(Math.Ceiling(desired), 260, 680);
     }
 
     private void ApplyHeight(double heightDip)
@@ -298,7 +278,6 @@ internal sealed partial class HomePanel : Window
         var dark = Theme.EffectiveTheme == ElementTheme.Dark;
         var hairline = Theme.Brush("Kitty.Hairline", dark ? Theme.Argb(28, 255, 255, 255) : Theme.Argb(24, 24, 24, 27));
         _shell.Background = SettingsUi.FormBackground();
-        _shell.BorderBrush = hairline;
 
         _content.Children.Add(BuildHeader(dark, hairline));
         _content.Children.Add(BuildHeroGrid(dark, hairline));
@@ -337,19 +316,18 @@ internal sealed partial class HomePanel : Window
             Text = "JieTu",
             FontSize = 15,
             FontWeight = FontWeights.Bold,
-            CharacterSpacing = 15,
             VerticalAlignment = VerticalAlignment.Center,
         });
         brand.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(5),
             Padding = new Thickness(7, 2, 7, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = Theme.Brush("Kitty.Fill.Control", dark ? Theme.Argb(20, 255, 255, 255) : Theme.Argb(14, 24, 24, 27)),
+            Background = Theme.Brush("Kitty.Fill.Control", dark ? Theme.Argb(22, 255, 255, 255) : Theme.Argb(16, 24, 24, 27)),
             Child = new TextBlock
             {
                 Text = T("快捷控制台"),
-                FontSize = 10.5,
+                FontSize = 11,
                 FontWeight = FontWeights.Medium,
                 Foreground = Theme.SecondaryText(),
             },
@@ -357,12 +335,12 @@ internal sealed partial class HomePanel : Window
         row.Children.Add(brand);
 
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        controls.Children.Add(HeaderIconButton("\uE713", T("设置（Ctrl+,）"), () =>
+        controls.Children.Add(HeaderIconButton(Glyphs.Settings, T("设置（Ctrl+,）"), () =>
         {
             HideSelf(restoreForeground: false);
             ShellRuntime.Instance?.ShowSettings(welcome: false);
         }));
-        controls.Children.Add(HeaderIconButton("\uE8BB", T("收起（Esc）"), () => HideSelf(restoreForeground: true)));
+        controls.Children.Add(HeaderIconButton(Glyphs.Close, T("收起（Esc）"), () => HideSelf(restoreForeground: true)));
         Grid.SetColumn(controls, 2);
         row.Children.Add(controls);
 
@@ -382,7 +360,7 @@ internal sealed partial class HomePanel : Window
             Width = 30,
             Height = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(0),
             AllowFocusOnInteraction = false,
             IsTabStop = false,
@@ -499,18 +477,11 @@ internal sealed partial class HomePanel : Window
 
         var badge = new Border
         {
-            Width = 32,
-            Height = 32,
-            CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.FromArgb(dark ? (byte)42 : (byte)28, accent.R, accent.G, accent.B)),
-            Child = new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 15,
-                Foreground = new SolidColorBrush(accent),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(Color.FromArgb(dark ? (byte)42 : (byte)26, accent.R, accent.G, accent.B)),
+            Child = KindTile.MonoIcon(glyph, 18, accent),
         };
         topRow.Children.Add(badge);
 
@@ -528,7 +499,7 @@ internal sealed partial class HomePanel : Window
         text.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = activeHighlight ? new SolidColorBrush(accent) : Theme.PrimaryText(),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -537,7 +508,7 @@ internal sealed partial class HomePanel : Window
         text.Children.Add(new TextBlock
         {
             Text = subtitle,
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = Theme.SecondaryText(),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
@@ -556,8 +527,8 @@ internal sealed partial class HomePanel : Window
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Top,
             Padding = new Thickness(12, 11, 12, 11),
-            MinHeight = 86,
-            CornerRadius = new CornerRadius(12),
+            MinHeight = 88,
+            CornerRadius = new CornerRadius(10),
             Background = surface,
             BorderBrush = border,
             BorderThickness = new Thickness(1),
@@ -571,7 +542,6 @@ internal sealed partial class HomePanel : Window
         button.Resources["ButtonBorderBrush"] = border;
         button.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(dark ? Theme.Argb(56, 255, 255, 255) : Theme.Argb(48, 24, 24, 27));
         button.Resources["ButtonBorderBrushPressed"] = border;
-        Motion.PressScale(button);
 
         var index = _navButtons.Count;
         button.Click += (_, _) => onClick();
@@ -708,7 +678,7 @@ internal sealed partial class HomePanel : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        line.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12.5, Foreground = iconInk, VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(KindTile.MonoIcon(glyph, 14, iconInk).View);
         line.Children.Add(new TextBlock
         {
             Text = label,
@@ -730,7 +700,7 @@ internal sealed partial class HomePanel : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Padding = new Thickness(8, 7, 8, 7),
-            MinHeight = 32,
+            MinHeight = 34,
             CornerRadius = new CornerRadius(8),
             Background = surface,
             BorderBrush = hairline,
@@ -744,7 +714,6 @@ internal sealed partial class HomePanel : Window
         button.Resources["ButtonBorderBrush"] = hairline;
         button.Resources["ButtonBorderBrushPointerOver"] = hairline;
         button.Resources["ButtonBorderBrushPressed"] = hairline;
-        Motion.PressScale(button);
 
         var index = _navButtons.Count;
         button.Click += (_, _) => onClick();
@@ -778,7 +747,7 @@ internal sealed partial class HomePanel : Window
             Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x10, 0x10, 0x13) : Color.FromArgb(255, 0xEF, 0xEF, 0xF2)),
             BorderBrush = hairline,
             BorderThickness = new Thickness(0, 1, 0, 0),
-            CornerRadius = new CornerRadius(0, 0, 12, 12),
+            CornerRadius = new CornerRadius(0),
             Child = bar,
         };
     }
@@ -829,7 +798,7 @@ internal sealed partial class HomePanel : Window
         status.Children.Add(new TextBlock
         {
             Text = statusText,
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = Theme.SecondaryText(),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
@@ -846,7 +815,7 @@ internal sealed partial class HomePanel : Window
         content.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(accent),
             VerticalAlignment = VerticalAlignment.Center,
@@ -857,9 +826,9 @@ internal sealed partial class HomePanel : Window
         var button = new Button
         {
             Content = content,
-            Padding = new Thickness(9, 4, 9, 4),
+            Padding = new Thickness(8, 3, 8, 3),
             MinHeight = 24,
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(6),
             Background = fill,
             BorderThickness = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -880,7 +849,7 @@ internal sealed partial class HomePanel : Window
         content.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = Theme.FontSize("Kitty.FontSize.Meta"),
+            FontSize = 12,
             Foreground = Theme.SecondaryText(),
             VerticalAlignment = VerticalAlignment.Center,
         });

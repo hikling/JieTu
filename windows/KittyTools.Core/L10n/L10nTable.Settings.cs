@@ -1097,5 +1097,6 @@ public static partial class L10nTable
         ("无法连接 GitHub，请检查网络后重试", "Couldn’t reach GitHub. Check your connection and try again."),
         ("无法连接 GitHub，请检查网络或代理后重试", "Couldn’t reach GitHub. Check your network or proxy and try again."),
         ("下载安装包失败，请检查网络后重试", "Failed to download installer. Check your connection and try again."),
+        ("加载中…", "Loading…"),
     ];
 }

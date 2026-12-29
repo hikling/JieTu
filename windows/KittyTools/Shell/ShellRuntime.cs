@@ -105,6 +105,8 @@ internal sealed class ShellRuntime
 
         HotKeyBlocker.Start();
         MouseButtonsHost.Apply();
+        _appearanceSignature = AppearanceSignature(SettingsService.Current);
+        _featureSignature = FeatureSignature();
         SettingsService.Changed += OnSettingsChanged;
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         SingleInstance.StartServer(() =>
@@ -915,9 +917,12 @@ internal sealed class ShellRuntime
             {
                 _featureSignature = features;
                 ApplyFeatures();
+                _settingsWindow?.InvalidateAllPages();
             }
-
-            _settingsWindow?.MarkStale();
+            else
+            {
+                _settingsWindow?.MarkStale();
+            }
         }
 
         TranslateHost.ApplyCopyTranslate();

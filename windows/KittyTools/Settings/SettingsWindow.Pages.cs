@@ -24,12 +24,12 @@ internal sealed partial class SettingsWindow
     /// <summary>建好的一页：表单那一栏和建它时记下的东西。换一页就是新的一份；切走的页先放着时原样留着。</summary>
     private sealed class PageForm(StackPanel? content = null)
     {
-        /// <summary>表单那一栏：同一页重建时接着用原来那一栏（滚动位置照旧），换页是新的一栏；限制最大阅读宽 700 DIP 并居中。</summary>
+        /// <summary>表单那一栏：同一页重建时接着用原来那一栏（滚动位置照旧），换页是新的一栏；限制最大阅读宽 720 DIP 并居中。</summary>
         // 透明底：功能关着时变灰的行不接点击（IsHitTestVisible = false），滚轮落在它们上面时也要能滚动这一页
         public StackPanel Content { get; } = content ?? new StackPanel
         {
             Spacing = 8,
-            MaxWidth = 700,
+            MaxWidth = 720,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(0, 0, 8, 0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -89,7 +89,7 @@ internal sealed partial class SettingsWindow
         => (_subpage is { } sub && sub != SettingsIndex.Advanced ? SettingsIndex.Parent(_currentPage, sub) is null ? 1 : 2 : 0)
            + (_serviceDetail is not null ? 1 : 0);
 
-    // ---- 侧栏点了一页（0ms 瞬时切换，不再人为延迟 16ms）
+    // ---- 侧栏点了一页（已缓存页 0ms 同步切换；首次未缓存页先立即高亮侧栏再建页，零“点不动”卡顿感）
 
     private void SelectPage(string tag)
     {
@@ -98,14 +98,22 @@ internal sealed partial class SettingsWindow
             return;
         }
 
-        if (_pick.Pick(tag))
-        {
-            CommitPick();
-        }
-        else
+        if (!_pick.Pick(tag))
         {
             UpdateNavSelection();
+            return;
         }
+
+        // 已在内存缓存或本页无需重建：0ms 同步瞬切
+        if (_pageCache.ContainsKey(tag) || (tag == _builtPage && !_stale && _subpage is null && _serviceDetail is null))
+        {
+            CommitPick();
+            return;
+        }
+
+        // 首次构建该页：当帧先把侧栏选中高亮画出去，下一消息立刻构建并写入缓存
+        UpdateNavSelection();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, CommitPick);
     }
 
     /// <summary>换到点的那一页，从子页、详情回到那一页本身。点的就是正看着的那一页（没推进子页）时什么都不用建。</summary>
@@ -218,8 +226,8 @@ internal sealed partial class SettingsWindow
             DismissSheet(openSheet.Card, animate: _advanced is null && openSheet.Page == _currentPage);
         }
 
-        // 没有一句说明、也没有总开关的页不画页头，表单从第一组开始
-        _pinned.Visibility = _pinned.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // 没有一句说明、也没有总开关的页不画页头与底部分割线，表单从第一组开始
+        _pinnedHost.Visibility = _pinned.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateBack();
         _builtPage = _currentPage;
         _builtDepth = RouteDepth();
