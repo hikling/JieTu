@@ -214,24 +214,41 @@ public sealed partial class ClipboardPanel : UserControl
     {
         get
         {
-            // 卡片样式（PLAN-v39）：固定 318，开对话框时往上长对话框那么高（窗口按工作区夹）
             if (_cards)
             {
                 return CardsHeightDip;
             }
 
-            // 拖下边定的最多几行（PLAN-v14 V10，null = 默认 8.5）
             var rows = PanelMetrics.StoredRows(SettingsService.Current.ClipboardPanelRows);
+            var maxHeight = PanelMetrics.ClipboardMaxHeight(rows);
+            if (_dialogs.IsOpen)
+            {
+                return maxHeight;
+            }
+
+            if (IsSplit)
+            {
+                var splitBase = _visible.Count == 0
+                    ? PanelMetrics.ClipboardPanelChrome + 140
+                    : Math.Max(480, maxHeight);
+                return _palette.IsOpen
+                    ? Math.Max(splitBase, PanelMetrics.ClipboardPanelChrome + ClipPalette.MaxListHeight + 24)
+                    : splitBase;
+            }
+
+            if (IsGrid)
+            {
+                var gridHeight = Math.Clamp(PanelMetrics.ClipboardPanelChrome + ClipGridView.ContentHeightFor(_visible.Count), 232, maxHeight);
+                return _palette.IsOpen
+                    ? Math.Max(gridHeight, PanelMetrics.ClipboardPanelChrome + ClipPalette.MaxListHeight + 24)
+                    : gridHeight;
+            }
+
             // 图片行没展开时比普通行高 24（mac rowsHeight 按每行的高累加）；一条都没有（只有「新建片段」那一行）时不预留透镜（mac）
             var taller = ImageRows ? (ClipLens.ImageRow - ClipLens.Head) * _visible.Count(entry => entry.Kind == ClipKind.Image) : 0;
             var height = PanelMetrics.ClipboardHeightFor(
                 _visible.Count + (ShowsNewSnippetRow ? 1 : 0), _list.Layout.SectionTops.Count,
                 reservesLens: LensEnabled && _visible.Count > 0, maxRows: rows, taller: taller);
-            // 对话框开着给满；浮起的菜单开着时至少放得下 8.5 行（mac）。
-            if (_dialogs.IsOpen)
-            {
-                return PanelMetrics.ClipboardMaxHeight(rows);
-            }
 
             return _palette.IsOpen
                 ? Math.Max(height, PanelMetrics.ClipboardPanelChrome + ClipPalette.MaxListHeight + 24)
@@ -255,7 +272,7 @@ public sealed partial class ClipboardPanel : UserControl
     /// 片段范围第一行固定一条「＋ 新建片段 Ctrl+N」（mac showsNewSnippetRow）：搜索 / 筛选没有结果时不画，让位给「没有匹配的条目」和清除按钮；
     /// 卡片样式没有这一张（mac 只在列表里画）。
     /// </summary>
-    private bool ShowsNewSnippetRow => !_cards && _scope == ClipScope.Snippets && _mode.ShowsSnippets &&
+    private bool ShowsNewSnippetRow => _panelStyle == "list" && _scope == ClipScope.Snippets && _mode.ShowsSnippets &&
                                        !(_visible.Count == 0 && (IsFiltered || _groupFilterId is not null));
 
     /// <summary>有搜索词，或者按种类、形态、来源筛着（mac isFiltered 去掉收藏夹那一样）。</summary>
@@ -281,8 +298,8 @@ public sealed partial class ClipboardPanel : UserControl
         Footer.HideNotice();
         _browsing = false;
         _mode = new ClipPanelMode(Features.IsOn(Feature.Clipboard), false);
-        // 面板样式（PLAN-v39，设置 › 剪贴板）每次呼出时按设置定
-        ApplyStyle(SettingsService.Current.ClipboardStyle == "cards");
+        // 面板样式（list / cards / grid / split）每次呼出时按设置定
+        ApplyStyle(SettingsService.Current.ClipboardStyle);
         // 列表样式的搜索线右边那一排范围标签（PLAN-v48，设置 › 剪贴板，默认关）
         ApplyListTabs(SettingsService.Current.ClipboardListTabs);
         SearchBox.Text = string.Empty;
@@ -418,8 +435,11 @@ public sealed partial class ClipboardPanel : UserControl
         _prettyJson = true;
         _prettyCache.Clear();
         _transformCache = null;
+        _searchCoalesceTimer?.Stop();
         _list.SetItems(_visible, Array.Empty<long>(), false, RowContext(), null, -1, null, 0);
         _shelf?.SetItems(_visible, 0, RowContext(), null, -1);
+        _grid?.SetItems(_visible, RowContext(), null, -1);
+        _splitPreview?.Clear();
         SearchLineControl.DropChips();
         if (Store is { } store)
         {
@@ -551,6 +571,43 @@ public sealed partial class ClipboardPanel : UserControl
                 shelf.ScrollToStart();
             }
         }
+        else if (IsGrid && _grid is { } grid)
+        {
+            _linkLens = null;
+            grid.Visibility = _visible.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            grid.SetItems(_visible, RowContext(), CheckedOrNull(), _selected);
+            if (_selected >= 0)
+            {
+                grid.Reveal(_selected);
+            }
+            else
+            {
+                grid.ScrollToTop();
+            }
+        }
+        else if (IsSplit)
+        {
+            _linkLens = null;
+            if (_splitHost is not null)
+            {
+                _splitHost.Visibility = _visible.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            _list.SetItems(
+                _visible, _visible.Select((entry, idx) => idx < topped ? ClipOrder.ToppedDay : ClipRowView.DayKey(entry.CopiedAt)).ToList(),
+                false, RowContext(), CheckedOrNull(), _selected, null, ClipListLayout.RowHeight,
+                animated && _active && !restart);
+            if (_selected >= 0)
+            {
+                _list.Reveal(_selected);
+            }
+            else
+            {
+                _list.ScrollToTop();
+            }
+
+            UpdateSplitPreview();
+        }
         else
         {
             var (lens, lensHeight) = BuildLens();
@@ -587,7 +644,7 @@ public sealed partial class ClipboardPanel : UserControl
         CloseGroupsIfUnchecked();
         ScheduleLinkPreview();
         UpdateFooter();
-        UpdateEmptyState(animated && _active && !restart && !_cards);
+        UpdateEmptyState(animated && _active && !restart && _panelStyle == "list");
         HeightRequested?.Invoke(ContentHeightDip, animated);
     }
 
@@ -622,6 +679,16 @@ public sealed partial class ClipboardPanel : UserControl
         {
             shelf.SetSelection(index, Motion.Reduced ? MotionCurve.Instant : curve);
         }
+        else if (IsGrid && _grid is { } grid)
+        {
+            grid.SetSelection(index, Motion.Reduced ? MotionCurve.Instant : curve);
+        }
+        else if (IsSplit)
+        {
+            _list.SetSelection(index, null, ClipListLayout.RowHeight, Motion.Reduced ? MotionCurve.Instant : curve);
+            _list.Reveal(index, Motion.Reduced ? MotionCurve.Instant : curve);
+            UpdateSplitPreview();
+        }
         else
         {
             var (lens, lensHeight) = BuildLens();
@@ -645,7 +712,7 @@ public sealed partial class ClipboardPanel : UserControl
         ShowsKeyHints: _showKeyHints,
         Multi: _checked.Count > 0,
         Scale: XamlRoot?.RasterizationScale ?? 1.0,
-        ImageRows: ImageRows);
+        ImageRows: !IsSplit && ImageRows);
 
     private IReadOnlySet<long>? CheckedOrNull() => _checked.Count > 0 ? new HashSet<long>(_checked) : null;
 
@@ -1475,6 +1542,7 @@ public sealed partial class ClipboardPanel : UserControl
         _showKeyHints = show;
         _list.SetKeyHints(show);
         _shelf?.SetKeyHints(show);
+        _grid?.SetKeyHints(show);
         // 按住 Ctrl：底栏左边换成「Ctrl+Enter 仅复制 · Ctrl+1–9 直接粘贴」（mac 按住 ⌘）
         _footerActions = string.Empty;
         UpdateFooter();
@@ -1511,9 +1579,26 @@ public sealed partial class ClipboardPanel : UserControl
     /// <summary>用户在浏览（按过方向键、点过一条）：新条目进来时选中不跳回第一条（mac isBrowsing）；呼出、换搜索 / 筛选时复位。</summary>
     private bool _browsing;
 
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchCoalesceTimer;
+    private long _lastSearchTick;
+
+    private void FlushCoalescedSearch()
+    {
+        if (_searchCoalesceTimer is not { IsRunning: true })
+        {
+            return;
+        }
+
+        _searchCoalesceTimer.Stop();
+        if (_active && !_palette.IsOpen && SearchBox.Text != _searched)
+        {
+            _lastSearchTick = Environment.TickCount64;
+            Refresh(animated: false, restart: true);
+        }
+    }
+
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
-        // 组字时不搜；删空了要搜（回到全部条目、菜单的过滤词清空），所以不挡空串（启动器同款）。
         if (!_active || _composing)
         {
             return;
@@ -1525,14 +1610,11 @@ public sealed partial class ClipboardPanel : UserControl
             return;
         }
 
-        // 字和列表现在照着排的一样就不重搜（启动器同款）：WinUI 的 TextChanged 是之后才发的，关掉菜单把搜索词放回搜索框那一下
-        // 到这里时菜单早关了——当成用户改了字的话，选中跳回第一条、从 Ctrl+K 点出来的「清空普通历史？」刚弹出来就被收掉
         if (SearchBox.Text == _searched)
         {
             return;
         }
 
-        // 清空的确认卡开着时打字 = 没注意到卡、在找东西：收起卡，免得接着按 Enter 想粘贴却清空了历史（PLAN-v40 R203，mac 8dc4b540 E1）
         if (_dialogs.IsConfirmingClear)
         {
             _dialogs.Close();
@@ -1544,6 +1626,31 @@ public sealed partial class ClipboardPanel : UserControl
             UpdateFilterChips();
         }
 
+        var now = Environment.TickCount64;
+        if ((Store?.Items.Count ?? 0) > 250 && SearchBox.Text.Length > 1 && now - _lastSearchTick < 22)
+        {
+            if (_searchCoalesceTimer is null)
+            {
+                _searchCoalesceTimer = DispatcherQueue.CreateTimer();
+                _searchCoalesceTimer.Interval = TimeSpan.FromMilliseconds(14);
+                _searchCoalesceTimer.IsRepeating = false;
+                _searchCoalesceTimer.Tick += (_, _) =>
+                {
+                    if (_active && !_palette.IsOpen && SearchBox.Text != _searched)
+                    {
+                        _lastSearchTick = Environment.TickCount64;
+                        Refresh(animated: false, restart: true);
+                    }
+                };
+            }
+
+            _searchCoalesceTimer.Stop();
+            _searchCoalesceTimer.Start();
+            return;
+        }
+
+        _searchCoalesceTimer?.Stop();
+        _lastSearchTick = now;
         Refresh(animated: false, restart: true);
     }
 
@@ -1696,6 +1803,7 @@ public sealed partial class ClipboardPanel : UserControl
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        FlushCoalescedSearch();
         NoteActivity();
         _cardKeyEaten = false;
         _dialogKey = _dialogs.IsOpen && !_dialogs.IsConfirmingClear;
@@ -1715,6 +1823,10 @@ public sealed partial class ClipboardPanel : UserControl
             _palette.Close();
             UndoDelete();
             eaten = true;
+        }
+        else if (IsGrid && !_palette.IsOpen)
+        {
+            eaten = HandleGridKey(e, control, shift);
         }
         else if (TabsShown && !_palette.IsOpen)
         {
@@ -1750,6 +1862,7 @@ public sealed partial class ClipboardPanel : UserControl
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        FlushCoalescedSearch();
         if (_cardKeyEaten)
         {
             _cardKeyEaten = false;
@@ -2490,7 +2603,7 @@ public sealed partial class ClipboardPanel : UserControl
 
     /// <summary>此刻显示着这个网址的链接卡：透镜里的、放大预览里的。</summary>
     private IEnumerable<ClipLinkLens> LinkCards(Uri uri)
-        => new[] { _linkLens, _quickLook?.Link }.OfType<ClipLinkLens>().Where(card => card.Uri == uri).ToList();
+        => new[] { _linkLens, _splitPreview?.ActiveLinkLens, _quickLook?.Link }.OfType<ClipLinkLens>().Where(card => card.Uri == uri).ToList();
 
     /// <summary>写一段字进剪贴板；recordOnHide：面板里不动，收起时剪贴板还是它就记成一条新历史（mac 合成的复制）。</summary>
     private void CopyText(string text, bool recordOnHide = false, string? notice = null)

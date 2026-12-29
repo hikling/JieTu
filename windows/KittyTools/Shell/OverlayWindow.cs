@@ -107,7 +107,7 @@ internal sealed unsafe class OverlayWindow : Window
         SettingsService.Changed += () =>
         {
             if (_visible && _kind == OverlayKind.Clipboard && _clipboard is { } clipboard &&
-                clipboard.IsCards != (SettingsService.Current.ClipboardStyle == "cards"))
+                clipboard.ActiveStyle != ClipboardPanel.NormalizeStyle(SettingsService.Current.ClipboardStyle))
             {
                 HideOverlay(restoreForeground: false);
             }
@@ -570,8 +570,21 @@ internal sealed unsafe class OverlayWindow : Window
         _work = display.Work;
         var settings = SettingsService.Current;
         var clipboard = _kind == OverlayKind.Clipboard;
-        _widthDip = PanelMetrics.PanelWidth(
-            clipboard ? settings.ClipboardPanelWidth : settings.LauncherPanelWidth, (display.Work.Right - display.Work.Left) / _scale);
+        var workWidthDip = (display.Work.Right - display.Work.Left) / _scale;
+        var storedWidth = clipboard ? settings.ClipboardPanelWidth : settings.LauncherPanelWidth;
+        if (clipboard && _clipboard is { } activePanel)
+        {
+            if (activePanel.IsSplit)
+            {
+                storedWidth = Math.Max(storedWidth ?? 860, 740);
+            }
+            else if (activePanel.IsGrid)
+            {
+                storedWidth = Math.Max(storedWidth ?? 760, 660);
+            }
+        }
+
+        _widthDip = PanelMetrics.PanelWidth(storedWidth, workWidthDip);
         var left = clipboard ? settings.ClipboardPanelLeft : settings.LauncherPanelLeft;
         var top = clipboard ? settings.ClipboardPanelTop : settings.LauncherPanelTop;
         var placement = MonitorLayout.Placement(

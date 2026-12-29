@@ -135,13 +135,6 @@ internal static class TranslatePresets
     {
         new("OpenAI", AiProtocol.OpenAi, "https://api.openai.com/v1"),
         new("DeepSeek", AiProtocol.OpenAi, "https://api.deepseek.com/v1"),
-        new("通义千问", AiProtocol.OpenAi, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        new("Kimi", AiProtocol.OpenAi, "https://api.moonshot.cn/v1"),
-        new("硅基流动", AiProtocol.OpenAi, "https://api.siliconflow.cn/v1"),
-        new("OpenRouter", AiProtocol.OpenAi, "https://openrouter.ai/api/v1"),
-        new("Gemini", AiProtocol.OpenAi, "https://generativelanguage.googleapis.com/v1beta/openai"),
-        new("Anthropic", AiProtocol.Anthropic, string.Empty),
-        new("Ollama", AiProtocol.OpenAi, "http://127.0.0.1:11434/v1"),
     };
 
     /// <summary>智谱的两档免费纯文本模型，别的值回落第一档。</summary>
@@ -219,23 +212,6 @@ internal sealed class TranslateServiceStore
     public TranslateServiceConfig AddAi(AiPreset preset)
     {
         var service = preset.Create();
-        Services.Add(service);
-        Save();
-        return service;
-    }
-
-    public TranslateServiceConfig AddCustomAi()
-    {
-        var service = new TranslateServiceConfig
-        {
-            Id = "ai:" + Guid.NewGuid().ToString("N")[..8],
-            Kind = TranslateKinds.Ai,
-            Name = "AI 服务", // 存中文默认名：没改过名时显示跟界面语言（DisplayName，同 mac）
-            Enabled = false,
-            Model = string.Empty,
-            BaseUrl = string.Empty,
-            Protocol = "openai",
-        };
         Services.Add(service);
         Save();
         return service;

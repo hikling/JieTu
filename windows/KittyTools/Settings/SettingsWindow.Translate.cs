@@ -527,7 +527,7 @@ internal sealed partial class SettingsWindow
             menu.Items.Add(new MenuFlyoutSeparator());
         }
 
-        // 子菜单是复数的「AI 服务」，新建服务的默认名是单数：显式键（同 mac）
+        // 子菜单是复数的「AI 服务」，仅保留 OpenAI 与 DeepSeek
         var ai = new MenuFlyoutSubItem { Text = L10n.Id("translate.add.aiServices", "AI 服务") };
         foreach (var preset in TranslatePresets.Ai)
         {
@@ -536,20 +536,6 @@ internal sealed partial class SettingsWindow
             ai.Items.Add(item);
         }
 
-        ai.Items.Add(new MenuFlyoutSeparator());
-        var custom = new MenuFlyoutItem { Text = T("自定义（OpenAI 兼容）…") };
-        custom.Click += (_, _) => OpenServiceDetail(store.AddCustomAi().Id, focusKey: true);
-        ai.Items.Add(custom);
-        var azure = new MenuFlyoutItem { Text = "Azure OpenAI…" };
-        azure.Click += (_, _) =>
-        {
-            var service = store.AddCustomAi();
-            service.Name = "Azure OpenAI";
-            service.Protocol = "azure";
-            store.Save();
-            OpenServiceDetail(service.Id, focusKey: true);
-        };
-        ai.Items.Add(azure);
         menu.Items.Add(ai);
         var add = new Button { Flyout = menu };
         AutomationProperties.SetName(add, T("添加翻译服务"));
@@ -582,7 +568,7 @@ internal sealed partial class SettingsWindow
 
     /// <summary>菜单项上的服务 logo（没有官方 logo 的就不放图标）。</summary>
     private static IconElement? MenuLogo(TranslateServiceConfig service)
-        => ServiceBadge.Logo(service.Kind, service.Protocol, service.BaseUrl, service.Name) is { } logo
+        => ServiceTile.BundledLogo(service) is { } logo
             ? new ImageIcon { Source = new BitmapImage(new Uri($"ms-appx:///Resources/ServiceLogo/{logo}.png")) }
             : null;
 
@@ -704,6 +690,11 @@ internal sealed partial class SettingsWindow
                         }, T("模型"))));
                 break;
             case TranslateKinds.Ai:
+                if (string.IsNullOrWhiteSpace(service.Protocol))
+                {
+                    service.Protocol = "openai";
+                }
+
                 var name = Field(service.Name, T("名称"), text =>
                 {
                     if (text.Trim().Length > 0)
@@ -713,7 +704,6 @@ internal sealed partial class SettingsWindow
                     }
                 });
                 _content.Children.Add(SettingsUi.Card(T("名称"), string.Empty, name));
-                var protocols = new[] { AiProtocol.OpenAi, AiProtocol.Azure, AiProtocol.Anthropic };
                 var address = Field(service.BaseUrl ?? string.Empty, AddressHint(AiEndpoint.ParseProtocol(service.Protocol)), text =>
                 {
                     service.BaseUrl = text.Trim();
@@ -721,22 +711,12 @@ internal sealed partial class SettingsWindow
                     autoFetch?.Restart();
                     syncRefresh?.Invoke();
                 });
-                _content.Children.Add(SettingsUi.Card(T("协议"), string.Empty,
-                    SettingsUi.Segmented(protocols.Select(ProtocolTitle).ToArray(),
-                        Array.IndexOf(protocols, AiEndpoint.ParseProtocol(service.Protocol)), index =>
-                        {
-                            service.Protocol = protocols[index].ToString().ToLowerInvariant();
-                            address.PlaceholderText = AddressHint(protocols[index]);
-                            Save();
-                            autoFetch?.Restart();
-                            syncRefresh?.Invoke();
-                        }, T("协议"))));
                 _content.Children.Add(SettingsUi.Card(T("服务地址"), string.Empty, address));
 
                 modelBox = new AutoSuggestBox
                 {
                     Text = service.Model ?? string.Empty,
-                    PlaceholderText = T("如 gpt-4o-mini"),
+                    PlaceholderText = service.Name.Contains("DeepSeek", StringComparison.OrdinalIgnoreCase) ? "deepseek-chat" : T("如 gpt-4o-mini"),
                     Width = 236,
                     VerticalAlignment = VerticalAlignment.Center,
                 };

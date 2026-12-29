@@ -1,6 +1,35 @@
 {
   "entries": [
     {
+      "version": "1.3.0",
+      "date": "2026-12-29",
+      "summary": "剪贴板升级为 4 套曜石石墨面板样式（重设计底部卡片 + 新增双栏网格与分栏速览台），AI 翻译服务精简为纯净 OpenAI + DeepSeek，并落地卡片虚拟化复用池与大历史搜索合并优化。",
+      "summaryEn": "Upgraded Clipboard with 4 Obsidian Graphite panel styles (redesigned Bottom Cards + new 2-Column Bento Grid and Split Preview Workbench), streamlined AI translation services to OpenAI & DeepSeek, and added card recycling pools and fast search coalescing.",
+      "items": [
+        {
+          "type": "feat",
+          "scope": "剪贴板样式",
+          "scopeEn": "Clipboard Styles",
+          "text": "「设置 › 剪贴板 › 面板样式」全面升级为 4 套布局：1) 经典列表；2) 全新曜石石墨重设计「底部卡片」（去除刺眼彩虹粗色头与巨型图标，升级极简页眉、圆角代码/截图内嵌画框与常驻键帽）；3) 新增「双栏网格」（悬浮 2 列 Bento 卡片矩阵，支持 ↑↓←→ 四向键盘导航与自由拖窗）；4) 新增「分栏速览」（左 43% 固定行高零跳动列表 + 右 57% 常驻全尺寸高清预览台，含图片 OCR 文字对照）",
+          "textEn": "Added 4 Clipboard panel styles in Settings: Classic List, redesigned Obsidian Graphite Bottom Cards, new floating 2-Column Bento Grid with 4-way arrow navigation, and new zero-jump Split Preview Workbench"
+        },
+        {
+          "type": "ui",
+          "scope": "AI 翻译服务",
+          "scopeEn": "AI Services",
+          "text": "精简 AI 翻译服务菜单与配置，仅保留 OpenAI 与 DeepSeek 两项核心接口（保留自定义服务地址、模型与附加参数支持），清理其余 11 个冗余 AI 预设、协议切换器及无用内置图标资源",
+          "textEn": "Streamlined AI translation services to OpenAI and DeepSeek only (keeping custom base URL, model, and extra body support) and purged 11 unused AI presets and bundled logo assets"
+        },
+        {
+          "type": "perf",
+          "scope": "剪贴板性能",
+          "scopeEn": "Clipboard Performance",
+          "text": "底部卡片与双栏网格引入控件实例虚拟化复用池（原地 Bind 更新数据、移除同步 GetAlphaMask 阴影合成），并对大历史库连续快打搜索词做 14ms 单帧合并刷新，滑动与检索全程零 GC 掉帧",
+          "textEn": "Added virtualized card recycling pools (in-place Bind without GetAlphaMask drop-shadow overhead) and 14ms keystroke coalescing for large clipboard histories"
+        }
+      ]
+    },
+    {
       "version": "1.2.2",
       "date": "2026-12-29",
       "summary": "全链路极致流畅度重构：设置窗升级为常驻多页容器架构（<0.3ms 零拆卸瞬切 + 后台空闲预热），根除 Win10 亚克力模糊掉帧、剪贴板/翻译浮窗 XAML 树卸载与 16ms 连续缩放重分配卡顿，并修复更新下载体积显示。",

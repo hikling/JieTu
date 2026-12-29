@@ -19,6 +19,16 @@ namespace KittyTools.Ui;
 
 internal static class ServiceTile
 {
+    private static readonly HashSet<string> BundledLogos = new(StringComparer.Ordinal)
+    {
+        "openai", "deepseek", "baidu", "deepl", "google", "microsoft", "tencent", "volcengine", "youdao", "zhipu",
+    };
+
+    public static string? BundledLogo(TranslateServiceConfig service)
+        => ServiceBadge.Logo(service.Kind, service.Protocol, service.BaseUrl, service.Name) is { } logo && BundledLogos.Contains(logo)
+            ? logo
+            : null;
+
     public static Border Create(TranslateServiceConfig service, double size = 18)
     {
         var tile = new Border
@@ -28,7 +38,7 @@ internal static class ServiceTile
             CornerRadius = new CornerRadius(size * 0.225),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var logo = ServiceBadge.Logo(service.Kind, service.Protocol, service.BaseUrl, service.Name);
+        var logo = BundledLogo(service);
         if (logo is not null)
         {
             var source = new BitmapImage(new Uri($"ms-appx:///Resources/ServiceLogo/{logo}.png"));

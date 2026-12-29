@@ -784,7 +784,7 @@ internal static class ArchiveService
                 case "clipboardPanelPosition" when value.ValueKind == JsonValueKind.String && value.GetString() is "top" or "mouse" or "last":
                     settings.ClipboardPanelPosition = value.GetString()!;
                     break;
-                case "clipboardStyle" when value.ValueKind == JsonValueKind.String && value.GetString() is "list" or "cards":
+                case "clipboardStyle" when value.ValueKind == JsonValueKind.String && value.GetString() is "list" or "cards" or "grid" or "split":
                     settings.ClipboardStyle = value.GetString()!;
                     break;
                 case "clipboardListTabs" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:

@@ -457,7 +457,7 @@ internal sealed partial class SettingsWindow : Window
     private static string ExternalSettingsSignature()
     {
         var s = SettingsService.Current;
-        return $"{s.CopyTranslate}|{s.TranslateScreenshotOverlay}|{s.ClipboardWinV}|{s.AutoCheckUpdates}|{s.InterfaceLanguage}|" +
+        return $"{s.CopyTranslate}|{s.TranslateScreenshotOverlay}|{s.ClipboardWinV}|{s.ClipboardStyle}|{s.AutoCheckUpdates}|{s.InterfaceLanguage}|" +
                string.Concat(Enum.GetValues<Feature>().Select(f => Features.IsOn(f) ? '1' : '0'));
     }
 
@@ -2106,44 +2106,53 @@ internal sealed partial class SettingsWindow : Window
     private void AddClipboardLookRows()
     {
         var settings = SettingsService.Current;
-        var listOnly = new List<Border>();
-        // 面板样式（PLAN-v39，mac issue #88 PanelStyleRow）：列表 / 屏幕底部一排卡片；下次打开面板时生效，开着的那块收起（同 mac 换样式时收起）
-        var styles = new[] { "list", "cards" };
-        var styleCaptions = new[] { T("屏幕上方的列表"), T("屏幕底部一排卡片") };
+        var floatingOnly = new List<Border>();
+        var singleListOnly = new List<Border>();
+        var styles = new[] { "list", "cards", "grid", "split" };
+        var styleCaptions = new[]
+        {
+            T("屏幕上方的单列紧凑列表，支持选中原地展开"),
+            T("贴齐屏幕底部的曜石石墨横向卡片，滚轮左右顺滑浏览"),
+            T("悬浮双栏 Bento 卡片矩阵，同屏多行预览、四向键盘直达"),
+            T("左零跳动列表 + 右常驻全尺寸高清预览台"),
+        };
+        var currentStyle = ClipboardPanel.NormalizeStyle(settings.ClipboardStyle);
         Anchor("clipboard.style", AddCard(Thumbnails.Row(T("面板样式"), index => styleCaptions[index],
-            T("卡片样式固定在屏幕底部、横跨整块屏幕，「面板位置」「面板大小」只管列表。"),
-            new[] { T("列表"), T("卡片") }, index => Thumbnails.PanelStyle(styles[index]),
-            Math.Max(0, Array.IndexOf(styles, settings.ClipboardStyle)),
+            T("底部卡片固定横跨屏幕底边；列表、双栏网格与分栏速览均为悬浮窗，可自由拖动与调整大小。"),
+            new[] { T("列表"), T("底部卡片"), T("双栏网格"), T("分栏速览") }, index => Thumbnails.PanelStyle(styles[index]),
+            Math.Max(0, Array.IndexOf(styles, currentStyle)),
             index =>
             {
-                settings.ClipboardStyle = styles[index];
+                var picked = styles[index];
+                settings.ClipboardStyle = picked;
                 SettingsService.Save();
                 OverlayHost.HideKind(OverlayKind.Clipboard);
-                // 只管列表的几行原地变灰 / 变回来（不整页重建：重建时整页的开关都闪一下，2026-10-29 用户反馈）
-                foreach (var card in listOnly)
+                foreach (var card in floatingOnly)
                 {
-                    SetCardEnabled(card, styles[index] != "cards");
+                    SetCardEnabled(card, picked != "cards");
+                }
+
+                foreach (var card in singleListOnly)
+                {
+                    SetCardEnabled(card, picked == "list");
                 }
             })));
-        listOnly.Add(Anchor("clipboard.panelPosition", AddPanelPositionRow(T("面板位置"), settings.ClipboardPanelPosition, value => settings.ClipboardPanelPosition = value)));
-        // PLAN-v48（mac 3c77e725）：搜索框右边那一排范围标签，在 SettingsWindow.ClipTabs.cs
-        listOnly.Add(AddClipboardListTabsRow());
-        // PLAN-v29 C5（mac 89a2c699）：「显示透镜」改名，副标题删了（标题已经说清）
-        listOnly.Add(Anchor("clipboard.lens", AddToggle(T("选中时原地展开预览"), string.Empty,
+        floatingOnly.Add(Anchor("clipboard.panelPosition", AddPanelPositionRow(T("面板位置"), settings.ClipboardPanelPosition, value => settings.ClipboardPanelPosition = value)));
+        floatingOnly.Add(AddClipboardListTabsRow());
+        singleListOnly.Add(Anchor("clipboard.lens", AddToggle(T("选中时原地展开预览"), string.Empty,
             settings.ClipboardShowLens,
             isOn =>
             {
                 settings.ClipboardShowLens = isOn;
                 SettingsService.Save();
             }, T("关掉就是纯列表，一屏多露出几行。"))));
-        listOnly.Add(Anchor("clipboard.imageRows", AddToggle(T("列表里直接显示图片"), T("图片条目显示成一张小图，选中时原地放大"),
+        singleListOnly.Add(Anchor("clipboard.imageRows", AddToggle(T("列表里直接显示图片"), T("图片条目显示成一张小图，选中时原地放大"),
             settings.ClipboardImageRows,
             isOn =>
             {
                 settings.ClipboardImageRows = isOn;
                 SettingsService.Save();
             }, T("关掉就和别的条目一样，行首一个小方块，一屏多露出几行。"))));
-        // 「链接显示网页标题和图片」卡片样式里也管用，不变灰（同 mac）
         Anchor("clipboard.linkPreview", AddToggle(T("链接显示网页标题和图片"), T("选中链接时联网读取"),
             settings.LinkPreviews,
             isOn =>
@@ -2155,9 +2164,17 @@ internal sealed partial class SettingsWindow : Window
                     LinkPreviewService.Clear();
                 }
             }, T("本机、内网和带登录令牌的网址不读。")));
-        if (settings.ClipboardStyle == "cards")
+        if (currentStyle == "cards")
         {
-            foreach (var card in listOnly)
+            foreach (var card in floatingOnly)
+            {
+                SetCardEnabled(card, false);
+            }
+        }
+
+        if (currentStyle != "list")
+        {
+            foreach (var card in singleListOnly)
             {
                 SetCardEnabled(card, false);
             }

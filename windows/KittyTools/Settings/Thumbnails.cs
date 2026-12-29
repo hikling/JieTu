@@ -527,33 +527,126 @@ internal static class Thumbnails
         return desk;
     }
 
-    /// <summary>剪贴板面板的样子（list / cards）：屏幕上方一块列表 / 贴着底边一排小卡，各带一条色带。给块 1 的「面板样式」那一行用。</summary>
+    /// <summary>剪贴板面板的四种样式缩略图（list 列表 / cards 底部卡片 / grid 双栏网格 / split 分栏速览）。</summary>
     public static FrameworkElement PanelStyle(string style)
     {
         var desk = Desk();
-        if (style == "cards")
+        var dark = Theme.EffectiveTheme == ElementTheme.Dark;
+        var accent = Theme.AccentColor;
+        if (string.IsNullOrWhiteSpace(SettingsService.Current.Accent) || SettingsService.Current.Accent == "brand")
         {
-            Place(desk, ShadowBlock(64, 15, 2.5), 4, 24);
-            var bands = new[] { Theme.Family.Clipboard, Theme.Family.Translate, Theme.Family.Shortcut, Theme.Family.Launcher };
-            for (var index = 0; index < bands.Length; index++)
-            {
-                var tab = new Grid { Width = 13, Height = 10, CornerRadius = new CornerRadius(1) };
-                tab.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3) });
-                tab.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-                tab.Children.Add(new Border { Background = new SolidColorBrush(bands[index]) });
-                var paper = new Border { Background = new SolidColorBrush(Color.FromArgb(255, 235, 235, 235)) };
-                Grid.SetRow(paper, 1);
-                tab.Children.Add(paper);
-                Place(desk, tab, 7 + index * 15, 27);
-            }
+            accent = dark ? Color.FromArgb(255, 0xF4, 0xF4, 0xF5) : Color.FromArgb(255, 0x18, 0x18, 0x1B);
         }
-        else
+
+        var lineBrush = new SolidColorBrush(Color.FromArgb(255, 182, 182, 188));
+        var strongBrush = new SolidColorBrush(accent);
+        var subFill = new SolidColorBrush(dark ? Color.FromArgb(255, 196, 196, 202) : Color.FromArgb(255, 238, 238, 242));
+
+        switch (style)
         {
-            Place(desk, ShadowBlock(30, 22), 21, 6);
-            for (var index = 0; index < 4; index++)
+            case "cards":
             {
-                Place(desk, new Rectangle { Width = index == 0 ? 20 : 16, Height = 1.5, RadiusX = 0.75, RadiusY = 0.75, Fill = new SolidColorBrush(Color.FromArgb(255, 191, 191, 191)) },
-                    25, 10 + index * 4.5);
+                Place(desk, ShadowBlock(64, 16, 2.5), 4, 23);
+                for (var index = 0; index < 4; index++)
+                {
+                    var card = new Border
+                    {
+                        Width = 13,
+                        Height = 11,
+                        CornerRadius = new CornerRadius(1.5),
+                        Background = subFill,
+                        BorderBrush = index == 0 ? strongBrush : new SolidColorBrush(Color.FromArgb(55, 0, 0, 0)),
+                        BorderThickness = new Thickness(index == 0 ? 1.1 : 0.5),
+                    };
+                    var inner = new Canvas();
+                    Place(inner, new Rectangle { Width = 7, Height = 1.3, RadiusX = 0.6, RadiusY = 0.6, Fill = index == 0 ? strongBrush : lineBrush }, 2, 2);
+                    Place(inner, new Rectangle { Width = 9, Height = 4, RadiusX = 0.8, RadiusY = 0.8, Fill = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)) }, 2, 4.8);
+                    card.Child = inner;
+                    Place(desk, card, 7 + index * 15, 25.5);
+                }
+
+                break;
+            }
+
+            case "grid":
+            {
+                Place(desk, ShadowBlock(46, 27, 2.5), 13, 5.5);
+                for (var r = 0; r < 2; r++)
+                {
+                    for (var c = 0; c < 2; c++)
+                    {
+                        var first = r == 0 && c == 0;
+                        var cell = new Border
+                        {
+                            Width = 19,
+                            Height = 9.5,
+                            CornerRadius = new CornerRadius(1.5),
+                            Background = subFill,
+                            BorderBrush = first ? strongBrush : new SolidColorBrush(Color.FromArgb(45, 0, 0, 0)),
+                            BorderThickness = new Thickness(first ? 1.1 : 0.5),
+                        };
+                        var inner = new Canvas();
+                        Place(inner, new Rectangle { Width = 10, Height = 1.3, RadiusX = 0.6, RadiusY = 0.6, Fill = first ? strongBrush : lineBrush }, 2.5, 2);
+                        Place(inner, new Rectangle { Width = 13, Height = 1.3, RadiusX = 0.6, RadiusY = 0.6, Fill = lineBrush }, 2.5, 5);
+                        cell.Child = inner;
+                        Place(desk, cell, 16 + c * 21, 8.5 + r * 11.5);
+                    }
+                }
+
+                break;
+            }
+
+            case "split":
+            {
+                Place(desk, ShadowBlock(50, 27, 2.5), 11, 5.5);
+                // 左栏固定行高列表 + 分割线 + 右栏常驻大预览台
+                for (var row = 0; row < 4; row++)
+                {
+                    Place(desk, new Rectangle
+                    {
+                        Width = row == 0 ? 15 : 13,
+                        Height = row == 0 ? 2.4 : 1.5,
+                        RadiusX = 0.8,
+                        RadiusY = 0.8,
+                        Fill = row == 0 ? strongBrush : lineBrush,
+                    }, 14, 9 + row * 5.2);
+                }
+
+                Place(desk, new Rectangle { Width = 0.7, Height = 23, Fill = new SolidColorBrush(Color.FromArgb(45, 0, 0, 0)) }, 32, 7.5);
+                var preview = new Border
+                {
+                    Width = 24,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = subFill,
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)),
+                    BorderThickness = new Thickness(0.5),
+                };
+                var inner = new Canvas();
+                Place(inner, new Rectangle { Width = 12, Height = 1.6, RadiusX = 0.8, RadiusY = 0.8, Fill = strongBrush }, 3, 3);
+                Place(inner, new Rectangle { Width = 18, Height = 8, RadiusX = 1, RadiusY = 1, Fill = new SolidColorBrush(Color.FromArgb(35, 0, 0, 0)) }, 3, 6.5);
+                Place(inner, new Rectangle { Width = 15, Height = 1.3, RadiusX = 0.6, RadiusY = 0.6, Fill = lineBrush }, 3, 16.5);
+                preview.Child = inner;
+                Place(desk, preview, 34.5, 9);
+                break;
+            }
+
+            default:
+            {
+                Place(desk, ShadowBlock(32, 24, 2.5), 20, 6);
+                for (var index = 0; index < 4; index++)
+                {
+                    Place(desk, new Rectangle
+                    {
+                        Width = index == 0 ? 21 : 17,
+                        Height = index == 0 ? 2.2 : 1.5,
+                        RadiusX = 0.75,
+                        RadiusY = 0.75,
+                        Fill = index == 0 ? strongBrush : lineBrush,
+                    }, 24.5, 10 + index * 4.7);
+                }
+
+                break;
             }
         }
 

@@ -1,12 +1,10 @@
-// 剪贴板面板的卡片样式（PLAN-v39，mac issue #88 ClipShelfView）：设置 › 剪贴板「面板样式」选「卡片」时，同一块面板换个摆法——
-// 窗口贴着鼠标所在屏的工作区底边横跨（OverlayWindow），从上到下三行：对话框长出来的那块（平时 0 高）｜ 顶栏 52（就是列表的底栏挪上来：
-// 左边条数 / 提示 / 多选动词，右边 粘贴 · 操作 ｜ 齿轮 图钉；正中是胶囊搜索框 + 范围和收藏夹的标签）｜ 一排卡（ClipShelfView）。
-// 状态、菜单、对话框、键盘和列表是同一套（ClipboardPanel.xaml.cs），这里只放卡片样式自己的：换摆法、顶栏的标签和中间那组怎么分、
-// ←→ 这些键、菜单摆在哪、开对话框时压暗下面那排卡。
+// 剪贴板面板多样式布局调度（list 经典列表 / cards 底部卡片 / grid 双栏网格 / split 分栏速览）：
+// - 四种样式共享同一套状态、搜索、筛选、菜单、对话框与快捷键引擎（ClipboardPanel.xaml.cs）。
+// - cards：贴齐屏幕底部横跨的横向画廊卡片（ClipShelfView + ClipCardView 复用池）。
+// - grid：悬浮窗口内的 2 列 Bento 网格矩阵（ClipGridView 复用池 + ↑↓←→ 二维四向导航）。
+// - split：左 42% 固定行高零跳动列表（复用 _list 禁透镜与图片行展开）+ 右 58% 常驻高清大预览台（ClipSplitPreview）。
 using KittyTools.Core;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -16,41 +14,183 @@ namespace KittyTools;
 
 public sealed partial class ClipboardPanel
 {
+    private string _panelStyle = "list";
     private ClipShelfView? _shelf;
-    /// <summary>这一次呼出是不是卡片样式（OnShown 时按设置定）。</summary>
-    private bool _cards;
-    /// <summary>顶栏正中那一组：搜索框 + 标签。</summary>
+    private ClipGridView? _grid;
+    private Grid? _splitHost;
+    private Border? _splitDivider;
+    private ClipSplitPreview? _splitPreview;
+
+    /// <summary>当前生效的面板样式（list / cards / grid / split）。</summary>
+    internal string ActiveStyle => _panelStyle;
+
+    /// <summary>是否为底部横跨卡片样式（浮层窗口按此决定底部横跨或悬浮可拖拽）。</summary>
+    internal bool IsCards => _panelStyle == "cards";
+
+    internal bool IsGrid => _panelStyle == "grid";
+
+    internal bool IsSplit => _panelStyle == "split";
+
+    private bool _cards => _panelStyle == "cards";
+
+    /// <summary>顶栏正中那一组：搜索框 + 标签（cards 专用）。</summary>
     private StackPanel? _shelfMiddle;
+
     /// <summary>开对话框时压暗下面那排卡（点一下 = 取消）。</summary>
     private Border? _shelfScrim;
 
-    /// <summary>浮层窗口按它摆（底部横跨、不能拖、不能拖边）。</summary>
-    internal bool IsCards => _cards;
-
     private double CardsHeightDip => ClipShelfLayout.Height + (_dialogs.IsOpen ? _dialogs.CardHeight : 0);
 
-    /// <summary>换摆法（列表 ↔ 卡片）：只动这块面板里几样东西摆在哪，状态不动。</summary>
-    private void ApplyStyle(bool cards)
+    internal static string NormalizeStyle(string? raw)
+        => raw is "cards" or "grid" or "split" ? raw : "list";
+
+    private void ApplyStyle(string? rawStyle)
     {
-        if (cards == _cards)
+        var target = NormalizeStyle(rawStyle);
+        if (target == _panelStyle)
+        {
+            if (_splitDivider is not null)
+            {
+                _splitDivider.Background = Theme.Brush("Kitty.Hairline", Windows.UI.Color.FromArgb(24, 0, 0, 0));
+            }
+
+            return;
+        }
+
+        _palette.Close();
+        _dialogs.Close();
+        _quickLook?.Hide();
+
+        LeaveCurrentStyle(_panelStyle);
+        _panelStyle = target;
+        EnterStyle(target);
+        _footerActions = string.Empty;
+    }
+
+    private void LeaveCurrentStyle(string previous)
+    {
+        switch (previous)
+        {
+            case "cards":
+                LeaveCards();
+                break;
+            case "grid":
+                if (_grid is not null)
+                {
+                    ListHost.Children.Remove(_grid);
+                }
+
+                break;
+            case "split":
+                if (_splitHost is not null)
+                {
+                    _splitHost.Children.Remove(_list);
+                    ListHost.Children.Remove(_splitHost);
+                }
+
+                break;
+            default:
+                ListHost.Children.Remove(_list);
+                break;
+        }
+    }
+
+    private void EnterStyle(string target)
+    {
+        switch (target)
+        {
+            case "cards":
+                EnterCards();
+                break;
+            case "grid":
+                EnsureGrid();
+                ListHost.Children.Insert(0, _grid!);
+                break;
+            case "split":
+                EnsureSplit();
+                _splitDivider!.Background = Theme.Brush("Kitty.Hairline", Windows.UI.Color.FromArgb(24, 0, 0, 0));
+                if (!_splitHost!.Children.Contains(_list))
+                {
+                    Grid.SetColumn(_list, 0);
+                    _splitHost.Children.Insert(0, _list);
+                }
+
+                ListHost.Children.Insert(0, _splitHost);
+                break;
+            default:
+                Grid.SetColumn(_list, 0);
+                ListHost.Children.Insert(0, _list);
+                break;
+        }
+    }
+
+    private void EnsureGrid()
+    {
+        if (_grid is not null)
         {
             return;
         }
 
-        _cards = cards;
-        _palette.Close();
-        _dialogs.Close();
-        _quickLook?.Hide();
-        if (cards)
+        _grid = new ClipGridView();
+        _grid.ItemTapped += OnItemTapped;
+        _grid.ItemDoubleTapped += OnItemDoubleTapped;
+        _grid.ItemRightTapped += OnItemRightTapped;
+        _grid.ItemDragStarting += OnItemDragStarting;
+        _grid.ItemDropCompleted += result =>
         {
-            EnterCards();
-        }
-        else
+            if (result != Windows.ApplicationModel.DataTransfer.DataPackageOperation.None)
+            {
+                CloseUnlessPinned();
+            }
+        };
+    }
+
+    private void EnsureSplit()
+    {
+        if (_splitHost is not null)
         {
-            LeaveCards();
+            return;
         }
 
-        _footerActions = string.Empty;
+        _splitHost = new Grid();
+        _splitHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(43, GridUnitType.Star) });
+        _splitHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        _splitHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(57, GridUnitType.Star) });
+
+        _splitDivider = new Border
+        {
+            Width = 1,
+            Background = Theme.Brush("Kitty.Hairline", Windows.UI.Color.FromArgb(24, 0, 0, 0)),
+            IsHitTestVisible = false,
+        };
+        Grid.SetColumn(_splitDivider, 1);
+        _splitHost.Children.Add(_splitDivider);
+
+        _splitPreview = new ClipSplitPreview();
+        Grid.SetColumn(_splitPreview, 2);
+        _splitHost.Children.Add(_splitPreview);
+    }
+
+    private void UpdateSplitPreview()
+    {
+        if (!IsSplit || _splitPreview is null)
+        {
+            return;
+        }
+
+        var scale = XamlRoot?.RasterizationScale ?? 1.0;
+        _splitPreview.Show(
+            SelectedEntry,
+            _selected,
+            Query,
+            scale,
+            _prettyJson,
+            DisplayText,
+            () =>
+            {
+                _prettyJson = !_prettyJson;
+                UpdateSplitPreview();
+            });
     }
 
     private void EnterCards()
@@ -84,19 +224,15 @@ public sealed partial class ClipboardPanel
                 RenderTransform = new TranslateTransform(),
             };
             Root.SizeChanged += (_, _) => LayoutShelfBar();
-            // 顶栏两边实际多宽一变（条数、多选动词、就地提示出来 / 退了）就重分中间那一组（mac onGeometryChange 一直量），
-            // 按 ←→ 换卡这种两边不变的不重排
             Footer.Left.SizeChanged += (_, _) => LayoutShelfBar();
             Footer.Right.SizeChanged += (_, _) => LayoutShelfBar();
         }
 
-        // 三行：对话框长出来的那块（*）/ 顶栏 52 / 一排卡 266
         Root.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
         Root.RowDefinitions[1].Height = new GridLength(ClipShelfLayout.BarHeight);
         Root.RowDefinitions[2].Height = new GridLength(ClipShelfLayout.CardHeight + 2 * ClipShelfLayout.StripPadding);
         Root.Children.Remove(SearchLineControl);
         SearchLineControl.SetCapsule(true);
-        // 列表样式里摆在搜索线右边的那组标签拿出来（两种样式同一组，ClipboardPanel.Tabs.cs）
         SearchLineControl.SetTrailing(null);
         _shelfMiddle!.Children.Clear();
         _shelfMiddle.Children.Add(SearchLineControl);
@@ -105,13 +241,10 @@ public sealed partial class ClipboardPanel
         Grid.SetRow(_shelfMiddle, 1);
         Grid.SetRow(Footer, 1);
         Footer.SetTopBar(true);
-        // 左边设了最宽以后要靠左（mac .frame(maxWidth:, alignment: .leading)），不然被居中、往右偏
         Footer.Left.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetRow(ListHost, 2);
-        ListHost.Children.Remove(_list);
         ListHost.Children.Insert(0, _shelf);
         ListHost.Children.Insert(1, _shelfScrim!);
-        // 对话框贴着顶栏上沿往上长（mac DialogOverlay above）：这一层铺满三行、卡顶对齐；压暗的只是下面那排卡
         ListHost.Children.Remove(_dialogs);
         Root.Children.Add(_dialogs);
         Grid.SetRow(_dialogs, 0);
@@ -138,20 +271,98 @@ public sealed partial class ClipboardPanel
         Grid.SetRow(ListHost, 1);
         ListHost.Children.Remove(_shelf!);
         ListHost.Children.Remove(_shelfScrim!);
-        ListHost.Children.Insert(0, _list);
         Root.Children.Remove(_dialogs);
         ListHost.Children.Add(_dialogs);
         _dialogs.SetCards(false);
     }
 
-    /// <summary>
-    /// ←→ 换卡（到头不绕，第一张按 ← 不动、勾着的也不清）、Shift+←→ 扩展多选、↑↓ 吞掉、Home / End 第一张 / 最后一张（不带动画），
-    /// Ctrl+←→、Shift+Tab 换顶栏的标签（mac D1 D2 + S1：⌘↑ ⌘↓ / ⌘← ⌘→ 换成 Windows 的 Home / End、Ctrl+←→）。
-    /// 搜索框里挪光标只剩鼠标（同 mac：←→ 归卡）。返回 true = 处理了。
-    /// </summary>
+    /// <summary>双栏网格（grid）的四向二维键盘导航：←→ 左右逐张、↑↓ 上下跨行（±2）、Home/End 首尾、Alt+←→ 搜索词跳词。</summary>
+    private bool HandleGridKey(KeyRoutedEventArgs e, bool control, bool shift)
+    {
+        if (!IsDown(VirtualKey.Menu) && TabsShown && HandleTabKey(e, control && !shift, shift))
+        {
+            return true;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Left or VirtualKey.Right when IsDown(VirtualKey.Menu):
+                MoveSearchCaretByWord(e.Key == VirtualKey.Right, shift);
+                e.Handled = true;
+                return true;
+
+            case VirtualKey.Left when !control:
+                e.Handled = true;
+                MoveSelection(-1, shift, e.KeyStatus.WasKeyDown, wraps: false);
+                return true;
+
+            case VirtualKey.Right when !control:
+                e.Handled = true;
+                MoveSelection(1, shift, e.KeyStatus.WasKeyDown, wraps: false);
+                return true;
+
+            case VirtualKey.Up when !control:
+            {
+                e.Handled = true;
+                if (_selected >= 2)
+                {
+                    MoveSelection(-2, shift, e.KeyStatus.WasKeyDown, wraps: false);
+                }
+
+                return true;
+            }
+
+            case VirtualKey.Down when !control:
+            {
+                e.Handled = true;
+                if (_visible.Count > 0 && _selected >= 0)
+                {
+                    var nextRow = _selected / 2 + 1;
+                    var maxRow = (_visible.Count - 1) / 2;
+                    if (nextRow <= maxRow)
+                    {
+                        var target = Math.Min(_visible.Count - 1, _selected + 2);
+                        MoveSelection(target - _selected, shift, e.KeyStatus.WasKeyDown, wraps: false);
+                    }
+                }
+
+                return true;
+            }
+
+            case VirtualKey.Home or VirtualKey.End when _visible.Count > 0 && SearchBox.Text.Length == 0:
+            {
+                e.Handled = true;
+                var index = e.Key == VirtualKey.End ? _visible.Count - 1 : 0;
+                _browsing = true;
+                _checked.Clear();
+                SetViewChecked(null);
+                Select(index, MotionCurve.Instant);
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    private void MoveSearchCaretByWord(bool forward, bool shift)
+    {
+        var text = SearchBox.Text;
+        var caret = SearchBox.SelectionStart + (forward ? SearchBox.SelectionLength : 0);
+        var target = SearchWordBoundary(text, caret, forward);
+        if (shift)
+        {
+            var anchor = forward ? SearchBox.SelectionStart : SearchBox.SelectionStart + SearchBox.SelectionLength;
+            SearchBox.Select(Math.Min(anchor, target), Math.Abs(target - anchor));
+        }
+        else
+        {
+            SearchBox.Select(target, 0);
+        }
+    }
+
     private bool HandleCardKey(KeyRoutedEventArgs e, bool control, bool shift)
     {
-        // 换标签的键和列表样式摆着标签时同一套；带 Alt 的 ←→ 是在搜索词里挪光标，归下面
         if (!IsDown(VirtualKey.Menu) && HandleTabKey(e, control, shift))
         {
             return true;
@@ -160,24 +371,9 @@ public sealed partial class ClipboardPanel
         switch (e.Key)
         {
             case VirtualKey.Left or VirtualKey.Right when IsDown(VirtualKey.Menu):
-            {
-                // 搜索词里挪光标（←→ 归卡了）：Alt+←→ 按词跳（mac 卡片样式里是 ⌥←→），带 Shift 连选中一起
                 e.Handled = true;
-                var text = SearchBox.Text;
-                var caret = SearchBox.SelectionStart + (e.Key == VirtualKey.Right ? SearchBox.SelectionLength : 0);
-                var target = SearchWordBoundary(text, caret, e.Key == VirtualKey.Right);
-                if (shift)
-                {
-                    var anchor = e.Key == VirtualKey.Right ? SearchBox.SelectionStart : SearchBox.SelectionStart + SearchBox.SelectionLength;
-                    SearchBox.Select(Math.Min(anchor, target), Math.Abs(target - anchor));
-                }
-                else
-                {
-                    SearchBox.Select(target, 0);
-                }
-
+                MoveSearchCaretByWord(e.Key == VirtualKey.Right, shift);
                 return true;
-            }
 
             case VirtualKey.Left:
                 e.Handled = true;
@@ -193,7 +389,6 @@ public sealed partial class ClipboardPanel
             case VirtualKey.Home or VirtualKey.End when _visible.Count > 0:
             {
                 e.Handled = true;
-                // 一下跳几千张：不带动画，多选取消
                 var index = e.Key == VirtualKey.End ? _visible.Count - 1 : 0;
                 _browsing = true;
                 _checked.Clear();
@@ -210,7 +405,6 @@ public sealed partial class ClipboardPanel
         }
     }
 
-    /// <summary>从 caret 往前 / 往后跳到下一个词的边上（空白隔开的词；中文没有空白时一下跳到头）。</summary>
     internal static int SearchWordBoundary(string text, int caret, bool forward)
     {
         var at = Math.Clamp(caret, 0, text.Length);
@@ -242,12 +436,15 @@ public sealed partial class ClipboardPanel
         return at;
     }
 
-    /// <summary>多选勾选变了：两种样子里建好的那几行 / 几张跟着换。</summary>
     private void SetViewChecked(IReadOnlySet<long>? checkedIds)
     {
         if (_cards)
         {
             _shelf?.SetChecked(checkedIds);
+        }
+        else if (IsGrid)
+        {
+            _grid?.SetChecked(checkedIds);
         }
         else
         {
@@ -257,7 +454,6 @@ public sealed partial class ClipboardPanel
         CloseGroupsIfUnchecked();
     }
 
-    /// <summary>开着对话框时压暗下面那排卡（列表样式是对话框那一层自己压暗）。</summary>
     private void SetShelfScrim(bool shows)
     {
         if (_shelfScrim is { } scrim)
@@ -267,12 +463,6 @@ public sealed partial class ClipboardPanel
         }
     }
 
-    // ---- 顶栏中间那一组（标签自己在 ClipboardPanel.Tabs.cs，和列表样式共用）
-
-    /// <summary>
-    /// 顶栏中间那一组怎么分、摆在哪（mac ClipShelfView.middle / middleShift）：量左右两边实际多宽，标签先全摆，放不下从后往前把收藏夹收进「更多 ▾」，
-    /// 还放不下整组收成写着当前标签的一个按钮；剩下的给搜索框（160–440）；正中会压到两边时往空的那边挪。
-    /// </summary>
     private void LayoutShelfBar()
     {
         if (!_cards || _shelfMiddle is null || _tabSegment is null)
@@ -284,11 +474,9 @@ public sealed partial class ClipboardPanel
         var infinite = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
         Footer.Right.Measure(infinite);
         var right = Footer.Right.DesiredSize.Width;
-        // 左边最多让到中间那一组剩最窄（再放不下截「已选 N 条」那一排）
         Footer.Left.MaxWidth = Math.Max(0, panel - 2 * ClipShelfLayout.BarPadding - right - 2 * ClipShelfLayout.Gutter - ClipShelfLayout.MiddleMin);
         Footer.Left.Measure(infinite);
         var left = Math.Min(Footer.Left.DesiredSize.Width, Footer.Left.MaxWidth);
-        // 宽度、标签、停着的那个都没变：不重排（不拆「更多 ▾」，开着的菜单不被关掉）
         var key = $"{panel:F0}|{left:F0}|{right:F0}|{_tabsKey}";
         if (key == _shelfLayoutKey)
         {
@@ -305,16 +493,10 @@ public sealed partial class ClipboardPanel
         }
     }
 
-    /// <summary>上一次排顶栏中间那一组时的宽度和标签（LayoutShelfBar 看它跳过没变的）。</summary>
     private string _shelfLayoutKey = string.Empty;
 
-    /// <summary>
-    /// 三个菜单在卡片样式里摆在哪（mac ClipShelfView.menus）：都从顶栏往下落在卡上（8.5 行放得下，不用长高）；
-    /// 筛选面板左缘对着搜索框，Ctrl+K 右缘对着「操作 Ctrl+K」的键帽，收藏夹列表对着多选的「收藏夹…」。
-    /// </summary>
     private void AnchorShelfPalette(string kind)
     {
-        // 上沿在顶栏底边往上 6（mac top = barHeight − 6）：菜单在下面那排卡那一行里，往上伸 6
         _palette.VerticalAlignment = VerticalAlignment.Top;
         if (kind == "actions")
         {
@@ -329,10 +511,6 @@ public sealed partial class ClipboardPanel
         _palette.Margin = new Thickness(Math.Max(12, x - (kind == "groups" ? 8 : 0)), -6, 0, 0);
     }
 
-    /// <summary>
-    /// Ctrl+K 菜单的右缘对着「操作 Ctrl+K」键帽的右缘（mac：⌘K 右缘对着键帽）：按钮右边减它自己的右内边距 4，换算成离 ListHost 右边多远。
-    /// 量不到（还没排版）时按 86（mac 的常数）。列表样式同样用它。
-    /// </summary>
     private double ActionsRightInset()
     {
         if (_actionsVerb is not { ActualWidth: > 0 } verb || ListHost.ActualWidth <= 0)
