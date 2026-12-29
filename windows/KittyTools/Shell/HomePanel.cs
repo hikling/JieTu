@@ -40,6 +40,8 @@ internal sealed partial class HomePanel : Window
     private bool _hiding;
     private HWND _previous;
     private double _scale = 1;
+    private string? _builtSignature;
+    private double _cachedHeightDip;
     private Func<int, PixelRect> _frameFor = height => new PixelRect(0, 0, 0, height);
 
     private HomePanel()
@@ -128,6 +130,19 @@ internal sealed partial class HomePanel : Window
 
     public static void Hide(bool restoreForeground) => _instance?.HideSelf(restoreForeground);
 
+    public static void Prewarm()
+    {
+        try
+        {
+            _instance ??= new HomePanel();
+            _instance.EnsureBuilt(appearing: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"home.prewarm-failed {ex.GetType().Name}");
+        }
+    }
+
     internal static void ProbeMove(HomeMove direction)
     {
         if (_instance is not { _visible: true } panel || panel._navButtons.Count == 0)
@@ -166,8 +181,8 @@ internal sealed partial class HomePanel : Window
             ? before
             : HotKeyBlocker.FrontBefore;
         _keys.RequestedTheme = Theme.ElementTheme;
-        Rebuild(appearing: true);
-        Place(tray, MeasurePanelHeight());
+        EnsureBuilt(appearing: true);
+        Place(tray, _cachedHeightDip);
         _visible = true;
         WindowReveal.WhenDrawn(this, () =>
         {
@@ -176,6 +191,33 @@ internal sealed partial class HomePanel : Window
         });
         DispatcherQueue.TryEnqueue(() => _keys.Focus(FocusState.Programmatic));
         Log.Info($"home.show tray={tray is not null} actions={_navButtons.Count}");
+    }
+
+    private string CurrentStateSignature()
+        => $"{Theme.EffectiveTheme}|{Theme.AccentColor}|{RecordingHost.IsRecording}|{RecordingHost.IsPaused}|" +
+           $"{AudioHost.IsRecording}|{AudioHost.IsArmed}|{AudioHost.IsPaused}|{PinHost.Count}|{PinHost.AllHidden}|" +
+           $"{PasteQueueHost.IsActive}|{AppUpdater.Status}|{AppUpdater.Latest?.Version}|{(int)(AppUpdater.Progress * 100)}|" +
+           $"{TranslateCoordinator.HasEnabledAiService}|{SettingsService.Current.TranslateScreenshotOverlay}|" +
+           string.Concat(Features.Listed.Select(f => Features.IsOn(f) ? '1' : '0')) + "|" +
+           $"{ShortcutFor(HotKeyActions.Screenshot)}|{ShortcutFor(HotKeyActions.ScreenshotTranslate)}|" +
+           $"{ShortcutFor(HotKeyActions.Clipboard)}|{ShortcutFor(HotKeyActions.Record)}";
+
+    private void EnsureBuilt(bool appearing)
+    {
+        var sig = CurrentStateSignature();
+        if (sig == _builtSignature && _cachedHeightDip > 0)
+        {
+            if (appearing)
+            {
+                _selection = null;
+            }
+
+            return;
+        }
+
+        _builtSignature = sig;
+        Rebuild(appearing);
+        _cachedHeightDip = MeasurePanelHeight();
     }
 
     private void Place((int X, int Y)? tray, double heightDip)
@@ -236,6 +278,7 @@ internal sealed partial class HomePanel : Window
         {
             _visible = false;
             _hiddenAt = Environment.TickCount64;
+            WindowReveal.SetCloaked(_hwnd, true);
             AppWindow.Hide();
             Log.Info($"home.hide restore={restoreForeground}");
             if (restoreForeground && _previous != default)
@@ -262,11 +305,13 @@ internal sealed partial class HomePanel : Window
         {
             if (!_visible)
             {
+                _builtSignature = null;
                 return;
             }
 
-            Rebuild(appearing: false);
-            ApplyHeight(MeasurePanelHeight());
+            _builtSignature = null;
+            EnsureBuilt(appearing: false);
+            ApplyHeight(_cachedHeightDip);
             RefocusSelection();
         });
 

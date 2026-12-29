@@ -17,12 +17,12 @@ namespace KittyTools;
 
 internal static class WindowReveal
 {
-    /// <summary>显形前至少等几次合成（第一帧之后），且离第一帧至少多久（ms）；一直不来帧时最多藏多久（ms）。</summary>
-    private const int FramesAfterFirst = 3;
+    /// <summary>首帧画完后仅等 1 次 DWM 合成（>=10ms）即立刻显形，既杜绝首帧白闪又消除 60ms+ 的人为迟滞。</summary>
+    private const int FramesAfterFirst = 1;
 
-    private const int MinimumMs = 40;
+    private const int MinimumMs = 10;
 
-    private const int FallbackMs = 300;
+    private const int FallbackMs = 100;
 
     /// <summary>
     /// 隐身着调 <paramref name="show"/>（显示、拿前台都在这里做，隐身的窗口照样能拿前台），XAML 画上之后显形、再调 <paramref name="shown"/>（入场动画放这里）。

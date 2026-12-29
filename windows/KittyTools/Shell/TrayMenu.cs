@@ -438,7 +438,7 @@ internal static partial class TrayMenu
             Log.Info($"tray.menu {action}");
             WhatsNewHost.Touch(action);
             Foreground.Restore(HotKeyBlocker.FrontBefore);
-            ShellRuntime.Settled(action, run);
+            ShellRuntime.Settled(action, run, fromMenu: true);
         }, enabled, IsNew: IsNew(action)), SettingsWindow.HotKeyGlyph(action), SettingsWindow.HotKeyFamily(action));
 
     /// <summary>一行不是全局动作的：钉图两项、停止粘贴队列、复制即译（在「翻译 ›」里打勾）、暂停记录剪贴板（暂停着打勾、没暂停是子菜单）、设置那一组。</summary>

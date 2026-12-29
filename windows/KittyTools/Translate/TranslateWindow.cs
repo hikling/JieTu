@@ -381,7 +381,15 @@ internal sealed partial class TranslateWindow : Window
         _root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnRootPreviewKeyDown), handledEventsToo: true);
 
         Content = _root;
-        SystemBackdrop = new AcrylicBackdrop();
+        if (AcrylicBackdrop.IsFastHardwareBackdrop)
+        {
+            SystemBackdrop = new AcrylicBackdrop();
+        }
+        else
+        {
+            _root.Background = SettingsUi.FormBackground();
+        }
+
         ExtendsContentIntoTitleBar = true;
 
         var presenter = OverlappedPresenter.Create();
@@ -680,7 +688,6 @@ internal sealed partial class TranslateWindow : Window
                 ShowHistory(false);
             }
 
-            _heightTimer?.Stop();
             SaveGeometry();
             _coordinator.Hidden = true;
             if (!_coordinator.Incremental)
@@ -745,9 +752,11 @@ internal sealed partial class TranslateWindow : Window
     private void ShowCore(bool activate, Placement placement)
     {
         IdleReclaimer.Cancel();
-        // 收起前改高度的弹簧没走完：停掉，不然露出来以后被拖回上一次的位置和高度（同 mac 3bc57bae）
-        _heightTimer?.Stop();
         _root.RequestedTheme = Theme.ElementTheme;
+        if (!AcrylicBackdrop.IsFastHardwareBackdrop)
+        {
+            _root.Background = SettingsUi.FormBackground();
+        }
         var before = Foreground.Get();
         _previousForeground = before != default && !Foreground.IsOurs(before) ? before : default;
         // 拿键盘的呼出才记（复制即译不激活）；开着时再按快捷键也算一次呼出
@@ -1944,52 +1953,10 @@ internal sealed partial class TranslateWindow : Window
         return (desired, mustFit);
     }
 
-    /// <summary>浮窗改高度的那段弹簧（PLAN-v41 样式对齐，mac 浮窗高度：变高 0.18 s、变矮 0.14 s，不回弹）：起点、终点、开始的时刻。</summary>
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _heightTimer;
-    private RectInt32 _heightFrom;
-    private RectInt32 _heightTo;
-    private WorkArea _heightWork;
-    private long _heightStarted;
-
-    /// <summary>出字时（有卡片在生成中、而且已经有字）浮窗跟着字一行行长，不带动画（mac：出字时和变化不到 8 pt 时直接到位）。</summary>
-    private bool Streaming => _coordinator.Cards.Any(card => card.State == CardState.Running && card.Text.Length > 0);
-
-    private void StepHeight()
-    {
-        var duration = _heightTo.Height >= _heightFrom.Height ? 0.18 : 0.14;
-        var t = (Environment.TickCount64 - _heightStarted) / 1000.0 / duration;
-        var p = t >= 1 ? 1 : SpringEase.Progress(t, 0);
-        if (t >= 1)
-        {
-            _heightTimer?.Stop();
-        }
-
-        // 只插高度；位置每帧读眼下的（PLAN-v41 复查 B2，同 OverlayWindow.ApplyHeight）：弹簧走着时拖顶栏挪了窗口不被拽回开始那一刻的位置，
-        // 长出工作区底边就整块往上挪
-        var height = (int)Math.Round(_heightFrom.Height + (_heightTo.Height - _heightFrom.Height) * p);
-        _resizing = true;
-        try
-        {
-            var position = AppWindow.Position;
-            var rect = MonitorLayout.Clamp(new PixelRect(position.X, position.Y, _heightTo.Width, height), _heightWork);
-            AppWindow.MoveAndResize(new RectInt32(rect.X, rect.Y, rect.Width, rect.Height));
-        }
-        catch (Exception ex)
-        {
-            _heightTimer?.Stop();
-            Log.Warn($"translate.resize-step-failed {ex.GetType().Name}");
-        }
-        finally
-        {
-            _resizing = false;
-        }
-    }
-
     private void ResizeToContent()
     {
         if (!_visible || _resize.IsSizing)
         {
-            _heightTimer?.Stop();
             return;
         }
 
@@ -2000,46 +1967,19 @@ internal sealed partial class TranslateWindow : Window
             var heightDip = TranslateSession.PanelHeight(desired, mustFit, display.Work.Height / display.Scale, SettingsService.Current.TranslateWindowMaxHeight);
             if (_historyVisible)
             {
-                // 浮窗限了高（拖矮过、屏幕小）：历史跟着矮，不然列表最后几行落在窗口外面
                 _history.Height = ResultsBottom + TranslateHistoryView.PanelHeight - Math.Clamp(desired - heightDip, 0, TranslateHistoryView.PanelHeight);
             }
 
             var widthPx = MonitorLayout.Pixels(_widthDip, display.Scale);
             var heightPx = MonitorLayout.Pixels(heightDip, display.Scale);
-            // 弹簧还在走时按它的终点比（眼下的帧是半路上的；按眼下的比，往高里刚起步又要回原来的高度会被跳过，停在高的那头，同 mac 17c8252b）
-            var current = _heightTimer?.IsRunning == true ? (_heightTo.Width, _heightTo.Height) : (AppWindow.Size.Width, AppWindow.Size.Height);
-            if (Math.Abs(current.Item2 - heightPx) < 2 && Math.Abs(current.Item1 - widthPx) < 2)
+            if (Math.Abs(AppWindow.Size.Height - heightPx) < 2 && Math.Abs(AppWindow.Size.Width - widthPx) < 2)
             {
                 return;
             }
 
-            // 往下长出了工作区就整块往上挪（屏幕上方出现的浮窗翻长文时最容易碰到；同 mac setContentHeight）。
             var position = AppWindow.Position;
             var rect = MonitorLayout.Clamp(new PixelRect(position.X, position.Y, widthPx, heightPx), display.Work);
             var target = new RectInt32(rect.X, rect.Y, rect.Width, rect.Height);
-            var from = new RectInt32(position.X, position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
-            // 高度变了 8 以上、宽没变、没在出字、没关动画：走弹簧（PLAN-v41，mac 0.18 / 0.14）；别的直接到位
-            if (!Motion.Reduced && !Streaming && Math.Abs(from.Width - target.Width) < 2 &&
-                Math.Abs(from.Height - target.Height) >= MonitorLayout.Pixels(8, display.Scale))
-            {
-                // 正在走的那段：从眼下的帧接着走到新的终点
-                _heightFrom = from;
-                _heightTo = target;
-                _heightWork = display.Work;
-                _heightStarted = Environment.TickCount64;
-                if (_heightTimer is null)
-                {
-                    _heightTimer = DispatcherQueue.CreateTimer();
-                    _heightTimer.Interval = TimeSpan.FromMilliseconds(16);
-                    _heightTimer.IsRepeating = true;
-                    _heightTimer.Tick += (_, _) => StepHeight();
-                }
-
-                _heightTimer.Start();
-                return;
-            }
-
-            _heightTimer?.Stop();
             _resizing = true;
             AppWindow.MoveAndResize(target);
         }

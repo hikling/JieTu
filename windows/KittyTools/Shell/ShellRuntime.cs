@@ -152,13 +152,12 @@ internal sealed class ShellRuntime
             Log.Warn($"screenshot.temp-cleanup-failed {ex.GetType().Name}");
         }
 
-        // 启动 3 秒后预建浮层 / 翻译浮窗：第一次按热键不用再建 XAML 树（第二版 §4.2）。
+        // 启动 3 秒后预建浮层 / 翻译浮窗 / 快捷控制台 / 设置多页缓存：第一次打开和切页全部 0ms 瞬开。
         DispatcherQueue.GetForCurrentThread()?.TryEnqueue(async () =>
         {
             await Task.Delay(3000);
-            // 开始菜单快捷方式（第 7 批）：每次都要用 COM 解析一遍 .lnk，放在启动路径上冷启动中位数 107 ms，
-            // 挪到这里之后 77 ms（REVIEW R27）。
             StartMenuShortcut.Ensure();
+            HomePanel.Prewarm();
             if (Features.IsOn(Feature.Clipboard))
             {
                 OverlayHost.Prewarm();
@@ -168,6 +167,9 @@ internal sealed class ShellRuntime
             {
                 TranslateHost.Prewarm();
             }
+
+            await Task.Delay(600);
+            PrewarmSettings();
         });
 
         var onboarding = !Paths.IsTestProfile ||
@@ -179,6 +181,36 @@ internal sealed class ShellRuntime
         {
             Log.Info($"onboarding.shown resumed={resumed}");
             ShowSettings(welcome: true);
+        }
+    }
+
+    private void PrewarmSettings()
+    {
+        if (Paths.IsTestProfile || _settingsWindow is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var window = new SettingsWindow();
+            void OnClosed(object sender, WindowEventArgs args)
+            {
+                window.Closed -= OnClosed;
+                if (ReferenceEquals(_settingsWindow, window))
+                {
+                    _settingsWindow = null;
+                }
+            }
+
+            window.Closed += OnClosed;
+            _settingsWindow = window;
+            window.StartIdlePrewarm();
+            Log.Info("settings.prewarmed");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"settings.prewarm-window-failed {ex.GetType().Name}");
         }
     }
 
@@ -859,21 +891,21 @@ internal sealed class ShellRuntime
                TrayMenu.CloseThen(() =>
                {
                    Foreground.Restore(HotKeyBlocker.FrontBefore);
-                   Settled(action, () => OnHotKey(action));
+                   Settled(action, () => OnHotKey(action), fromMenu: true);
                });
     }
 
     /// <summary>
-    /// 托盘菜单、主界面收了、前台还给原来的窗口之后再做 run：要拍屏幕的等菜单 / 面板从屏上退掉（系统菜单选中项的淡出约 0.25 s），免得拍进冻结帧；
-    /// 要读、要粘那扇窗口的等它接住焦点；别的当场做。
+    /// 托盘菜单（经典系统菜单淡出约 250ms）与快捷控制台（已立即 DWM cloak + Hide，仅需 1 帧合成 25ms）分开计时，
+    /// 避免从快捷控制台点功能白等 300ms。
     /// </summary>
-    internal static async void Settled(string action, Action run)
+    internal static async void Settled(string action, Action run, bool fromMenu = false)
     {
         var wait = action switch
         {
-            HotKeyActions.Screenshot or HotKeyActions.ScreenshotLast or HotKeyActions.Ocr or HotKeyActions.ScreenshotTranslate => 300,
-            HotKeyActions.Record when !RecordingHost.IsRecording => 300,
-            HotKeyActions.SelectionTranslate or HotKeyActions.TranslateReplace or HotKeyActions.PasteNext => 180,
+            HotKeyActions.Screenshot or HotKeyActions.ScreenshotLast or HotKeyActions.Ocr or HotKeyActions.ScreenshotTranslate => fromMenu ? 260 : 25,
+            HotKeyActions.Record when !RecordingHost.IsRecording => fromMenu ? 260 : 25,
+            HotKeyActions.SelectionTranslate or HotKeyActions.TranslateReplace or HotKeyActions.PasteNext => fromMenu ? 160 : 40,
             _ => 0,
         };
         if (wait > 0)

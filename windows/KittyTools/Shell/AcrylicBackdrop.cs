@@ -14,13 +14,19 @@ internal sealed partial class AcrylicBackdrop : SystemBackdrop
     private SystemBackdropConfiguration? _configuration;
     private FrameworkElement? _root;
 
+    /// <summary>
+    /// Windows 11（Build 22000+）由 DWM 原生硬件合成亚克力；Windows 10 下 DesktopAcrylicController 走多遍高斯模糊会导致拖动/滚动与缩放严重掉帧，
+    /// 因此仅在 Win11 启用系统亚克力，Win10 一律走零开销的曜石石墨实底材质。
+    /// </summary>
+    public static bool IsFastHardwareBackdrop
+        => Environment.OSVersion.Version.Build >= 22000 && DesktopAcrylicController.IsSupported();
+
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
         base.OnTargetConnected(target, xamlRoot);
 
-        if (!DesktopAcrylicController.IsSupported())
+        if (!IsFastHardwareBackdrop)
         {
-            Log.Info("acrylic.unsupported");
             return;
         }
 

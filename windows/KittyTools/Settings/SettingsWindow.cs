@@ -28,13 +28,9 @@ internal sealed partial class SettingsWindow : Window
 {
     private readonly Grid _shell;
     private readonly TextBox _search;
-    private readonly ScrollViewer _scroll;
 
     /// <summary>表单那一栏（滚的那一块）；建「高级…」表单时暂时换成表单里那一栏（ShowAdvancedSheet）。</summary>
     private StackPanel _content;
-
-    /// <summary>页头（PLAN-v44：mac 的页头在表单外面，表单在它下面滚）。</summary>
-    private readonly StackPanel _pinned;
     private readonly Windows.Win32.Foundation.HWND _hwnd;
     private readonly int _width;
     private readonly int _height;
@@ -168,22 +164,8 @@ internal sealed partial class SettingsWindow : Window
     public SettingsWindow()
     {
         Title = T("{0} 设置", Paths.ProductName);
-        _page = new PageForm();
-        _content = _page.Content;
-        // 表单那一栏：左右 24（超宽屏下由 PageForm.Content MaxWidth=720 自动居中留白）
-        _scroll = new ScrollViewer
-        {
-            Content = _content,
-            Padding = new Thickness(24, 14, 16, 28),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        // 页头与表单保持一致的 720 DIP 居中列宽，底部由 _pinnedHost 画发丝分隔线
-        _pinned = new StackPanel
-        {
-            Padding = new Thickness(24, 12, 24, 12),
-            MaxWidth = 768,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
+        _content = null!;
+        InitPagesHost();
 
         // 侧栏顶上「搜索设置」（mac .searchable(placement: .sidebar)）：按页名和每页的关键词筛侧栏，最上面列对上的设置项。
         // 套无边框输入框的样子（PLAN-v7：不要 Fluent 的描边和聚焦时底部那道强调线；PLAN-v44 复查外壳 7）
@@ -330,13 +312,15 @@ internal sealed partial class SettingsWindow : Window
         _releases.Clear();
         _ringTimer?.Stop();
         _ringTimer = null;
-        // 挂在窗口自己的 Activated、Closed 上的必须摘掉：Window 是原生对象，处理函数抓着这扇窗口就成了 .NET 认不出的环，
-        // 关掉的窗口一扇都放不掉（2026-12-25 用空窗口逐项试出来的；开关 8 轮少占约 20 MB，量法看 KITTY_MEMORY_PROBE_CYCLES）
+        _prewarmTimer?.Stop();
+        _prewarmTimer = null;
         Activated -= OnWindowActivated;
         Closed -= OnWindowClosed;
-        // R27：设置页的卡片 / 键帽 / 缩略图都是代码建的，关窗后放掉，别等下一次开才回收。
         _content.Children.Clear();
         _pinned.Children.Clear();
+        _pagesHost.Children.Clear();
+        _mountedRoots.Clear();
+        _builtRoots.Clear();
         _sidebarRows.Children.Clear();
         _sheetHost.Children.Clear();
         _updateCardHost = null;
@@ -434,6 +418,11 @@ internal sealed partial class SettingsWindow : Window
         if (!_everShown)
         {
             _everShown = true;
+            AppWindow.Show();
+            Activate();
+        }
+        else if (!AppWindow.IsVisible)
+        {
             AppWindow.Show();
             Activate();
         }
@@ -4153,12 +4142,12 @@ internal sealed partial class SettingsWindow : Window
     {
         if (bytes >= 1024 * 1024)
         {
-            return $"{bytes / (1024.0 * 1024.0):0.1} MB";
+            return $"{bytes / (1024.0 * 1024.0):F1} MB";
         }
 
         if (bytes >= 1024)
         {
-            return $"{bytes / 1024.0:0} KB";
+            return $"{bytes / 1024.0:F0} KB";
         }
 
         return $"{bytes} B";
@@ -4744,6 +4733,7 @@ internal sealed partial class SettingsWindow : Window
                 SettingsService.Save();
                 Theme.ApplyTo(_shell);
                 RepaintShell();
+                DropParked();
                 BuildPage(_currentPage);
             },
             width: 58, height: 38);
@@ -4903,12 +4893,13 @@ internal sealed partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>换强调色：记下、改资源，当前页重画。</summary>
+    /// <summary>换强调色：记下、改资源，清空其它页的旧色缓存并重画当前页。</summary>
     private void PickAccent(string key)
     {
         SettingsService.Current.Accent = key;
         SettingsService.Save();
         Theme.ApplyAccent();
+        DropParked();
         BuildPage(_currentPage);
     }
 

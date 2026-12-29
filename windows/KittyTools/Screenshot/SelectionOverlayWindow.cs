@@ -1478,8 +1478,8 @@ internal sealed partial class SelectionOverlayWindow : Window
         DrawSwap(ds);
         if (_cloaked && _firstDrawAt == 0)
         {
-            // 画完首帧后再等 2 次合成且至少 30 ms 才显形，兼顾防闪白与跟手速度
-            _framesUntilUncloak = 2;
+            // 画完首帧后等 1 次合成且至少 10 ms 即显形，极速响应跟手
+            _framesUntilUncloak = 1;
             _firstDrawAt = Environment.TickCount64;
             CompositionTarget.Rendering += OnRenderingWhileCloaked;
             PInvoke.GetWindowRect(_hwnd, out var frame);
@@ -2109,16 +2109,20 @@ internal sealed partial class SelectionOverlayWindow : Window
         UpdateCursor();
         if (_drag == DragKind.None)
         {
-            // 鼠标、悬停目标都没变就不重画：不动鼠标也按 50 帧 / 秒整屏重画是白烧 CPU（第二版 §2 第 6 条）。
-            // 光标在别的屏上挪也不重画这块屏：放大镜、十字准线只画在光标所在、拿着键盘的那块屏上，这块屏画出来一模一样
-            // （以前几块屏每块都跟着光标 50 帧 / 秒整屏重画，屏越多越卡，issue #80）。
             FollowCursor(previous);
             return;
         }
 
-        UpdateDrag();
-        _canvas.Invalidate();
+        var modifiers = (IsDown(Windows.System.VirtualKey.Shift), IsDown(Windows.System.VirtualKey.Menu), _spaceDown);
+        if (previous != _cursor || modifiers != _lastDragModifiers)
+        {
+            _lastDragModifiers = modifiers;
+            UpdateDrag();
+            _canvas.Invalidate();
+        }
     }
+
+    private (bool Shift, bool Alt, bool Space) _lastDragModifiers;
 
     /// <summary>触控板攒着的滚动量（ElementLayers.Wheel）。</summary>
     private int _wheelPending;
@@ -3080,7 +3084,7 @@ internal sealed partial class SelectionOverlayWindow : Window
             return;
         }
 
-        if (--_framesUntilUncloak > 0 || Environment.TickCount64 - _firstDrawAt < 30)
+        if (--_framesUntilUncloak > 0 || Environment.TickCount64 - _firstDrawAt < 10)
         {
             return;
         }

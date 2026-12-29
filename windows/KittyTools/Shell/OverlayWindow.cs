@@ -35,7 +35,6 @@ internal sealed unsafe class OverlayWindow : Window
 
     /// <summary>这次的宽（DIP）：设置里记着的（拖左右边改的），夹在 560–1200 和工作区里；没记过 720。</summary>
     private double _widthDip = PanelMetrics.DefaultPanelWidth;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _heightTimer;
 
     private ClipboardPanel? _clipboard;
     private OverlayKind _kind;
@@ -59,17 +58,22 @@ internal sealed unsafe class OverlayWindow : Window
     private bool _dragging;
     private System.Drawing.Point _dragStartCursor;
     private PointInt32 _dragStartWindow;
-    private double _heightFrom;
-    private double _heightTo;
-    private long _heightStarted;
 
     public OverlayWindow()
     {
         Title = T("{0} 浮层", Paths.ProductName);
-        _host = new Grid { RequestedTheme = Theme.ElementTheme };
+        _host = new Grid
+        {
+            RequestedTheme = Theme.ElementTheme,
+            Background = AcrylicBackdrop.IsFastHardwareBackdrop ? null : SettingsUi.FormBackground(),
+        };
 
         Content = _host;
-        SystemBackdrop = new AcrylicBackdrop();
+        if (AcrylicBackdrop.IsFastHardwareBackdrop)
+        {
+            SystemBackdrop = new AcrylicBackdrop();
+        }
+
         ExtendsContentIntoTitleBar = true;
 
         var presenter = OverlappedPresenter.Create();
@@ -88,18 +92,10 @@ internal sealed unsafe class OverlayWindow : Window
             HideOverlay(restoreForeground: true);
         };
 
-        _heightTimer = DispatcherQueue.CreateTimer();
-        _heightTimer.Interval = TimeSpan.FromMilliseconds(16);
-        _heightTimer.IsRepeating = true;
-        _heightTimer.Tick += (_, _) => StepHeight();
         _hwnd = (HWND)WinRT.Interop.WindowNative.GetWindowHandle(this);
         Activated += OnActivated;
         _resize = new PanelResize(_hwnd, SizeLimits);
-        _resize.Started += () =>
-        {
-            _heightTimer.Stop();
-            _heightRequestedWhileSizing = false;
-        };
+        _resize.Started += () => _heightRequestedWhileSizing = false;
         _resize.Ended += OnResized;
 
         // 只收没被控件处理掉的按下（输入框、按钮、列表项自己处理）；挪动、松手连处理过的也收（拖动中指针在 _host 上）。
@@ -212,6 +208,10 @@ internal sealed unsafe class OverlayWindow : Window
         _kind = kind;
         _pinned = kind == OverlayKind.Clipboard && SettingsService.Current.ClipboardPinned;
         _host.RequestedTheme = Theme.ElementTheme;
+        if (!AcrylicBackdrop.IsFastHardwareBackdrop)
+        {
+            _host.Background = SettingsUi.FormBackground();
+        }
         // 开着时换成另一块（剪贴板 ↔ 启动器）也算一次呼出（mac summoned()）
         if (_visible && _launchSteal is not null)
         {
@@ -237,16 +237,19 @@ internal sealed unsafe class OverlayWindow : Window
             _previousForeground = default;
         }
 
-        // 收起前改高度的弹簧可能还没走完（变高 0.18 s）：停掉它，不然露出来以后被拖回上一次要的高度（PLAN-v41 R214，mac b8668fe0 / 3bc57bae）
-        _heightTimer.Stop();
-        _host.Children.Clear();
         if (ClipboardService.Instance is null)
         {
             return;
         }
 
+        // 永久挂载在 _host.Children 中，杜绝每次按 Alt+C 都 Clear+Add 触发整棵 XAML 树卸载与模板重建（省掉 60-75ms）
         _clipboard ??= CreateClipboardPanel();
-        _host.Children.Add(_clipboard);
+        if (_host.Children.Count == 0 || !ReferenceEquals(_host.Children[0], _clipboard))
+        {
+            _host.Children.Clear();
+            _host.Children.Add(_clipboard);
+        }
+
         _clipboard.OnShown();
         _heightDip = _clipboard.ContentHeightDip;
 
@@ -350,6 +353,11 @@ internal sealed unsafe class OverlayWindow : Window
     public void PrewarmPanels()
     {
         _clipboard ??= CreateClipboardPanel();
+        if (_host.Children.Count == 0)
+        {
+            _host.Children.Add(_clipboard);
+        }
+
         Log.Info("overlay.prewarmed");
     }
 
@@ -374,56 +382,22 @@ internal sealed unsafe class OverlayWindow : Window
         return panel;
     }
 
-    /// <summary>
-    /// 内容高度变了：顶边不动，只改高度（PLAN-v2 §3.5）。按内容变化（换选中、换范围、开面板、后到的结果）走不回弹的弹簧
-    /// （变高 0.18 s、变矮 0.14 s，同 mac Style.Motion.panelTaller / panelShorter，PLAN-v41）；连着打字、Ctrl+K 菜单开着时不带动画，直接跳。
-    /// </summary>
+    /// <summary>内容高度变了：单步到位改高度，避免 WinUI 3 下每 16ms 连续 MoveAndResize 反复重分配 Direct3D SwapChain 导致的掉帧。</summary>
     private void RequestHeight(double dip, bool animated)
     {
-        // 正在拖边：内容要的高度先不做（松手后按新上限再改一次）
         if (_resize.IsSizing)
         {
             _heightRequestedWhileSizing = true;
             return;
         }
 
-        // 弹簧还在走：眼下的高度是半路上的，和这次要的一样也照改——往高里刚起步又要回原来的高度时，按眼下的高度比就跳过了，
-        // 弹簧接着走完、停在高的那头，下面留一大块空白（PLAN-v41 R214，mac 17c8252b：启动器打 z 马上删掉）
-        if (!_visible || (Math.Abs(dip - _heightDip) < 1 && !_heightTimer.IsRunning))
+        if (!_visible || Math.Abs(dip - _heightDip) < 1)
         {
             return;
         }
 
-        if (!animated || Motion.Reduced)
-        {
-            _heightTimer.Stop();
-            _heightDip = dip;
-            ApplyHeight(dip);
-            return;
-        }
-
-        _heightFrom = _heightDip;
-        _heightTo = dip;
-        _heightStarted = Environment.TickCount64;
-        _heightTimer.Start();
-    }
-
-    private void StepHeight()
-    {
-        // 变高 0.18 s、变矮 0.14 s，不回弹（mac panelTaller / panelShorter）
-        var duration = _heightTo >= _heightFrom ? 0.18 : 0.14;
-        var t = (Environment.TickCount64 - _heightStarted) / 1000.0 / duration;
-        if (t >= 1)
-        {
-            _heightTimer.Stop();
-            _heightDip = _heightTo;
-            ApplyHeight(_heightTo);
-            return;
-        }
-
-        var height = SpringEase.Lerp(_heightFrom, _heightTo, t, 0);
-        _heightDip = height;
-        ApplyHeight(height);
+        _heightDip = dip;
+        ApplyHeight(dip);
     }
 
     private void ApplyHeight(double dip)

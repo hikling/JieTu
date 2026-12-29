@@ -126,17 +126,9 @@ internal sealed partial class SettingsWindow
             IsHitTestVisible = false,
         };
         _form.Children.Add(_toolbarDivider);
-        _pinnedHost = new Border
-        {
-            BorderBrush = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0)),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = _pinned,
-            Visibility = Visibility.Collapsed,
-        };
-        Grid.SetRow(_pinnedHost, 1);
-        _form.Children.Add(_pinnedHost);
-        Grid.SetRow(_scroll, 2);
-        _form.Children.Add(_scroll);
+        Grid.SetRow(_pagesHost, 1);
+        Grid.SetRowSpan(_pagesHost, 2);
+        _form.Children.Add(_pagesHost);
         // 侧栏和表单之间一条发丝线（mac 侧栏的右沿）
         var divider = _divider = new Border
         {
@@ -392,8 +384,6 @@ internal sealed partial class SettingsWindow
 
     private Border _toolbarDivider = null!;
 
-    private Border _pinnedHost = null!;
-
     /// <summary>
     /// 换了外观（深浅色）：右边一栏的底、发丝线、侧栏每一行重新取色。设置里用的画刷是按当时的深浅色取的定色，
     /// 不会自己跟着变（Theme.Brush 的说明）。
@@ -404,7 +394,7 @@ internal sealed partial class SettingsWindow
         var hairline = Theme.Brush("Kitty.Hairline", Theme.Argb(20, 0, 0, 0));
         _divider.Background = hairline;
         _toolbarDivider.Background = hairline;
-        _pinnedHost.BorderBrush = hairline;
+        RepaintMountedHairlines(hairline);
         foreach (var (tag, _, glyph) in Pages)
         {
             _pageItems[tag] = MakeSidebarRow(tag, glyph);

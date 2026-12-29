@@ -2,7 +2,7 @@
 
 轻量、克制、原生编译的 Windows 桌面效率工具 —— 专注 **截图 / OCR、剪贴板、翻译、录屏录音** 四项高频能力，零广告、无臃肿插件、免管理员权限一键安装。
 
-> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 直接下载单文件安装程序 `JieTu-1.2.1-windows-x64-setup.exe`（安装后支持在「设置 › 关于」一键自动检查与静默升级）。
+> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 直接下载单文件安装程序 `JieTu-1.2.2-windows-x64-setup.exe`（安装后支持在「设置 › 关于」一键自动检查与静默升级）。
 
 ---
 
@@ -31,7 +31,7 @@
 ## 系统要求与安装
 
 - **系统**：Windows 10 2004（Build 19041）及以上 / Windows 11（64 位 x64）
-- **安装**：下载 [JieTu-1.2.1-windows-x64-setup.exe](https://github.com/hikling/JieTu/releases/latest/download/JieTu-1.2.1-windows-x64-setup.exe) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式、应用内一键更新与干净卸载。
+- **安装**：下载 [JieTu-1.2.2-windows-x64-setup.exe](https://github.com/hikling/JieTu/releases/latest/download/JieTu-1.2.2-windows-x64-setup.exe) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式、应用内一键更新与干净卸载。
 - **技术栈**：.NET 10 Native AOT + Windows App SDK（WinUI 3）+ Win2D + Inno Setup 7（自包含运行时，无需预装 .NET 运行时）。
 
 ---
@@ -48,7 +48,7 @@ dotnet test windows/KittyTools.Tests/KittyTools.Tests.csproj -c Release
 dotnet publish windows/KittyTools/KittyTools.csproj -c Release -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 -o dist/JieTu
 
 # 打包单文件 .exe 安装程序
-ISCC /DAppVersion=1.2.1 /DArch=x64 /DSourceDir="dist\JieTu" /O"artifacts" windows\installer\JieTu.iss
+ISCC /DAppVersion=1.2.2 /DArch=x64 /DSourceDir="dist\JieTu" /O"artifacts" windows\installer\JieTu.iss
 ```
 
 ---

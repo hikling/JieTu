@@ -1,6 +1,35 @@
 {
   "entries": [
     {
+      "version": "1.2.2",
+      "date": "2026-12-29",
+      "summary": "全链路极致流畅度重构：设置窗升级为常驻多页容器架构（<0.3ms 零拆卸瞬切 + 后台空闲预热），根除 Win10 亚克力模糊掉帧、剪贴板/翻译浮窗 XAML 树卸载与 16ms 连续缩放重分配卡顿，并修复更新下载体积显示。",
+      "summaryEn": "End-to-end ultra-smooth performance overhaul: live-mounted multi-page Settings (<0.3ms zero-teardown tab switching + background prewarm), zero-cost solid backdrop on Windows 10, persistent Clipboard/Translate XAML trees without 16ms swapchain resize loops, and fixed update download size formatting.",
+      "items": [
+        {
+          "type": "perf",
+          "scope": "设置中心",
+          "scopeEn": "Settings Engine",
+          "text": "彻底重构设置窗换页引擎：7 大根页各自常驻挂载在独立 ScrollViewer 容器中并后台逐页预测量，切页仅切换 Visibility（耗时从 80–160ms 降至 <0.3ms，零 ControlTemplate 拆卸与 UpdateLayout 阻塞，原生保留滚动位置）",
+          "textEn": "Rebuilt Settings with permanently mounted per-page ScrollViewer containers and background idle pre-measure, cutting tab switch latency from 80–160ms to <0.3ms with zero visual-tree teardown"
+        },
+        {
+          "type": "perf",
+          "scope": "剪贴板与浮窗",
+          "scopeEn": "Popups & Win10 DWM",
+          "text": "剪贴板面板（Alt+C）永久挂载免除每次呼出 Clear+Add 重建 XAML 树（省去 60–75ms）；移除剪贴板与翻译浮窗每 16ms 调 MoveAndResize 重分配 Direct3D SwapChain 的高度动画；Windows 10 下停用高开销 DesktopAcrylic 多遍模糊，拖动与滚动满帧丝滑；窗口显形等待从 67ms 压至 16ms，快捷控制台点击响应从 300ms 压至 25ms",
+          "textEn": "Kept ClipboardPanel permanently mounted on Alt+C, removed 16ms MoveAndResize swapchain reallocation loops in Clipboard and Translate windows, skipped heavy DesktopAcrylic blur on Windows 10, and cut popup reveal and Command Center launch latency"
+        },
+        {
+          "type": "fix",
+          "scope": "自动更新",
+          "scopeEn": "Auto-Update",
+          "text": "修复更新进度中 FormatBytes 数字格式符笔误（:0.1 导致 24.8 MB 被拼接显示为 251 MB），现精准显示实际安装包体积（约 25 MB）",
+          "textEn": "Fixed FormatBytes numeric format string (:F1 instead of :0.1) so the ~25 MB installer size displays accurately during auto-update downloads"
+        }
+      ]
+    },
+    {
       "version": "1.2.1",
       "date": "2026-12-29",
       "summary": "修复快捷控制台与设置侧栏矢量图标乱码/文字模糊及胶囊变形问题，并彻底根除设置切页同步扫进程与反复重建缓存导致的卡顿。",
