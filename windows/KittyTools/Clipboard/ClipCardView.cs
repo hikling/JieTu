@@ -503,7 +503,7 @@ internal sealed partial class ClipCardView : Grid
                 Foreground = fg,
                 HorizontalAlignment = HorizontalAlignment.Center,
             });
-            if (values.Count > 1)
+            if (values.Length > 1)
             {
                 stack.Children.Add(new TextBlock
                 {

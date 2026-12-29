@@ -672,7 +672,7 @@ internal sealed partial class ClipGridView : Grid
                 });
                 row.Children.Add(new TextBlock
                 {
-                    Text = values.Count > 1 ? $"{values[0]}  ·  {values[1]}" : values[0],
+                    Text = values.Length > 1 ? $"{values[0]}  ·  {values[1]}" : values[0],
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                     FontSize = 12,
                     Foreground = Theme.PrimaryText(),
