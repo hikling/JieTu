@@ -1141,8 +1141,8 @@ internal sealed partial class TranslateWindow : Window
         var shownSource = source ?? _coordinator.FixedSource ?? _coordinator.Detected;
         var detectedTitle = source is null && _coordinator.FixedSource is null ? _coordinator.DetectedDisplayTitle : null;
         var shownTarget = target ?? (_coordinator.IsDetectingTarget ? null : _coordinator.Target);
-        var sourceTitle = source is not null
-            ? source.ShortTitle()
+        var sourceTitle = source is { } fixedLang
+            ? fixedLang.ShortTitle()
             : _coordinator.IsDetectingLanguage
                 ? T("识别中…")
                 : detectedTitle ?? shownSource?.ShortTitle() ?? T("自动检测");
