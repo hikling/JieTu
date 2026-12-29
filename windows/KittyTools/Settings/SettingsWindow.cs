@@ -468,7 +468,7 @@ internal sealed partial class SettingsWindow : Window
     private static string ExternalSettingsSignature()
     {
         var s = SettingsService.Current;
-        return $"{s.CopyTranslate}|{s.TranslateScreenshotOverlay}|{s.ClipboardWinV}|{s.AutoCheckUpdates}|{s.Language}|" +
+        return $"{s.CopyTranslate}|{s.TranslateScreenshotOverlay}|{s.ClipboardWinV}|{s.AutoCheckUpdates}|{s.InterfaceLanguage}|" +
                string.Concat(Enum.GetValues<Feature>().Select(f => Features.IsOn(f) ? '1' : '0'));
     }
 
