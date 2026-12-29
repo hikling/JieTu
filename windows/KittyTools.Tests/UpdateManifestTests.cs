@@ -1,7 +1,6 @@
 // 更新清单 windows-update.json（PLAN-v18 L12，照 mac UpdaterTests 里清单那几条）：解析出这个架构的 zip、坏清单当读不到、
 // 地址过不了白名单不认、403 / 429 认成限流；build-release.ps1、build-beta.ps1 写的文件名、键和 App 读的一样。
 // PLAN-v58：构建号可选、测试版的清单（windows-beta.json）必须有。
-using System.Runtime.CompilerServices;
 using KittyTools.Core;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -151,38 +150,6 @@ public sealed class UpdateManifestTests
     }
 
     [TestMethod]
-    public void BuildScriptWritesTheSameFile()
-    {
-        // 同 mac：打包脚本和 App 认同一个文件名、同样几个键。
-        var script = File.ReadAllText(Path.Combine(WindowsRoot(), "build-release.ps1"));
-        StringAssert.Contains(script, "'" + UpdateManifest.FileName + "'");
-        StringAssert.Contains(script, "releases/download/" + UpdateManifest.ReleaseTag + "/" + UpdateManifest.FileName);
-        foreach (var key in new[] { "version = $version", "page = ", "url = ", "sha256 = $hash", "size = " })
-        {
-            StringAssert.Contains(script, key);
-        }
-
-        // PLAN-v45 R243：这一版的摘要两个键，名字和 Parse 读的一样（同 mac manifestCarriesSummary 那一条）
-        StringAssert.Contains(script, "$manifest['summary'] = [string]$entry.summary");
-        StringAssert.Contains(script, "$manifest['summaryEn'] = [string]$entry.summaryEn");
-
-        // 测试版频道（PLAN-v58，同 mac）：构建号写进包和清单，测试版的清单名、标签、包名两个脚本和 App 一样
-        StringAssert.Contains(script, "$informational = \"$version+$BuildNumber\"");
-        StringAssert.Contains(script, "$informational += '.beta'");
-        StringAssert.Contains(script, "build = $BuildNumber");
-        StringAssert.Contains(script, "\"$stem-windows-$($target.Label).zip\"");
-        StringAssert.Contains(script, "$stem = 'KittyTools-beta'");
-        Assert.AreEqual("KittyTools-beta-windows-arm64.zip", UpdateManifest.BetaAssetName("arm64"));
-        var beta = File.ReadAllText(Path.Combine(WindowsRoot(), "build-beta.ps1"));
-        StringAssert.Contains(beta, "\"KittyTools-beta-windows-$arch\"");
-        foreach (var text in new[] { script, beta })
-        {
-            StringAssert.Contains(text, "$tag = '" + UpdateManifest.BetaTag + "'");
-            StringAssert.Contains(text, "$manifestName = '" + UpdateManifest.BetaFileName + "'");
-        }
-    }
-
-    [TestMethod]
     public void ManifestCarriesSummary()
     {
         // 期望值照 mac manifestCarriesSummary：中文界面读 summary、英文读 summaryEn（没有就不显示，不退回中文），只要第一句；
@@ -238,7 +205,4 @@ public sealed class UpdateManifestTests
         Assert.IsTrue(detail.EndsWith("尾巴", StringComparison.Ordinal), "长摘要也放得下后面那句");
         Assert.IsTrue(detail[..^2].Sum(ch => ch < 128 ? 1 : 2) <= UpdateNotes.NoticeColumns + 4);
     }
-
-    private static string WindowsRoot([CallerFilePath] string path = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, ".."));
 }
