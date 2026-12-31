@@ -25,6 +25,8 @@ internal static class ShellLog
         new("RecordMicrophone", s => SettingValue.Of(s.RecordMicrophone)),
         new("RecordMicrophoneDevice", s => SettingValue.Of(s.RecordMicrophoneDevice ?? string.Empty)),
         new("AudioSource", s => SettingValue.Of(s.AudioSource)),
+        new("ScreenshotHoverWindow", s => SettingValue.Of(s.ScreenshotHoverWindow)),
+        new("ScreenshotSnapEdges", s => SettingValue.Of(s.ScreenshotSnapEdges)),
         new("ScreenshotCornerRadius", s => SettingValue.Of(s.ScreenshotCornerRadius)),
         new("ShotUploadAuto", s => SettingValue.Of(s.ShotUploadAuto)),
         new("ShotUploadService", s => SettingValue.Of(s.ShotUploadService ?? string.Empty)),

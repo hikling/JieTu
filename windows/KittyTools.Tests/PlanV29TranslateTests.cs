@@ -143,6 +143,6 @@ public sealed class PlanV29TranslateTests
         // Index 出错、微软填了自己的 Key：没得换
         Assert.IsNull(Pick("bilibili", new[] { ("bilibili", "bilibili", true), ("microsoft", "microsoft", false) }, ownsKey: true));
         // 启用着的只有别的那家（出错的这张卡是刚关掉的）
-        Assert.IsNull(Pick("zhipu", new[] { ("zhipu", "zhipu", false), ("deepl", "deepl", true) }));
+        Assert.IsNull(Pick("zhipu", new[] { ("zhipu", "zhipu", false), ("ai:test", "ai", true) }));
     }
 }

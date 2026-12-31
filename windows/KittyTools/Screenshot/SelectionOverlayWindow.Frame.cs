@@ -767,9 +767,6 @@ internal sealed partial class SelectionOverlayWindow
         HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center,
     };
 
-    /// <summary>自检（ProbeMagnifier）：不管这一刻该不该有，都画出来。</summary>
-    private bool _probeLoupe;
-
     /// <summary>放大镜从哪一刻冒出来（0 = 没露着）、在光标哪一侧、上一帧画在哪、翻边时从多远滑过来。</summary>
     private long _loupeAt;
     private (bool Left, bool Above)? _loupeSide;
@@ -797,11 +794,6 @@ internal sealed partial class SelectionOverlayWindow
     /// </summary>
     private bool MagnifierMoment(PointD cursor)
     {
-        if (_probeLoupe)
-        {
-            return true;
-        }
-
         if (!_key || _draggingChrome || (_drag == DragKind.None && !OnScreen(cursor)) || OverBars(cursor))
         {
             return false;
@@ -893,21 +885,19 @@ internal sealed partial class SelectionOverlayWindow
         using (ds.CreateLayer(1, clip))
         {
             ds.FillRectangle(ToRect(loupe), Colors.Black);
-            for (var row = -radius; row <= radius; row++)
+            // 直接从冻结帧采样，一次最近邻绘制代替逐格填充。屏幕边缘以外保留黑底，中心仍是原像素。
+            if (_bitmap is { } bitmap)
             {
-                for (var column = -radius; column <= radius; column++)
-                {
-                    var (sampleX, sampleY) = (pixelX + column, pixelY + row);
-                    if (sampleX < 0 || sampleY < 0 || sampleX >= _screen.Width || sampleY >= _screen.Height)
-                    {
-                        continue;
-                    }
-
-                    var index = (sampleY * _screen.Width + sampleX) * 4;
-                    ds.FillRectangle(
-                        x + (column + radius) * LoupeCell, y + (row + radius) * LoupeCell, LoupeCell, LoupeCell,
-                        Theme.Argb(255, _screen.Bgra[index + 2], _screen.Bgra[index + 1], _screen.Bgra[index]));
-                }
+                var left = Math.Max(0, pixelX - radius);
+                var top = Math.Max(0, pixelY - radius);
+                var columns = Math.Min(_screen.Width, pixelX + radius + 1) - left;
+                var rows = Math.Min(_screen.Height, pixelY + radius + 1) - top;
+                var destination = new Windows.Foundation.Rect(
+                    x + (left - pixelX + radius) * LoupeCell, y + (top - pixelY + radius) * LoupeCell,
+                    columns * LoupeCell, rows * LoupeCell);
+                var dip = 96.0 / bitmap.Dpi;
+                var source = new Windows.Foundation.Rect(left * dip, top * dip, columns * dip, rows * dip);
+                ds.DrawImage(bitmap, destination, source, 1, CanvasImageInterpolation.NearestNeighbor);
             }
 
             var middle = radius * LoupeCell;
@@ -1002,6 +992,7 @@ internal sealed partial class SelectionOverlayWindow
     internal void ElementModeChanged()
     {
         _layerPinned = false;
+        _layers = null;
         _elementLayer = 0;
         UpdateHover();
         UpdateSizeCapsule();

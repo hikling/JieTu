@@ -25,9 +25,6 @@ internal static class ElementFinder
     /// <summary>窗口句柄 → 读到的框（物理像素、屏幕坐标）；null = 读不出 / 超时（只认整扇窗口）。</summary>
     private static readonly ConcurrentDictionary<IntPtr, Task<List<(int Left, int Top, int Right, int Bottom)>?>> Asked = new();
 
-    /// <summary>自检（--element-probe）：自己开的测试窗口也问。</summary>
-    public static bool AllowOwnForProbe { get; set; }
-
     /// <summary>是本 App 自己的窗口（不问）。</summary>
     public static unsafe bool IsOwn(IntPtr hwnd)
     {
@@ -76,20 +73,15 @@ internal static class ElementFinder
         _ = Task.Delay(round == 1 ? 400 : 800).ContinueWith(_ => Asked.TryRemove(hwnd, out var _), TaskScheduler.Default);
     }
 
-    /// <summary>这扇窗口读好了的框；还在读、没问过的给 null（第一次问会在后台开始读，读完 ready 回调一次，在线程池上）。</summary>
-    public static List<(int Left, int Top, int Right, int Bottom)>? Elements(IntPtr hwnd, Action ready)
+    /// <summary>首次悬停在后台读取，指针轮询取最新结果。冻结帧内不为每次查询创建回调。</summary>
+    public static List<(int Left, int Top, int Right, int Bottom)>? Elements(IntPtr hwnd)
     {
-        var task = Asked.GetOrAdd(hwnd, handle =>
+        var task = Asked.GetOrAdd(hwnd, static handle => Task.Run(() =>
         {
-            var started = Task.Run(() =>
-            {
-                var read = Read(handle);
-                MaybeWake(handle, read?.Count ?? 0);
-                return read;
-            });
-            started.ContinueWith(_ => ready(), TaskScheduler.Default);
-            return started;
-        });
+            var read = Read(handle);
+            MaybeWake(handle, read?.Count ?? 0);
+            return read;
+        }));
         return task.IsCompletedSuccessfully ? task.Result : null;
     }
 

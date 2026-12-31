@@ -30,9 +30,10 @@ internal sealed partial class ClipSplitPreview : Grid
     private readonly TextBlock _metaTime;
     private readonly TextBlock _noteLine;
 
-    private long _shownId = -1;
-    private string _shownQuery = "\0";
-    private bool _shownPretty;
+    private ClipPreviewKey? _shown;
+    private (string? Path, double Scale)? _iconKey;
+    private bool? _dark;
+    private bool _emptyShown;
     private long _iconToken;
     private Action? _togglePretty;
 
@@ -176,8 +177,13 @@ internal sealed partial class ClipSplitPreview : Grid
 
     public void Clear()
     {
-        _shownId = -1;
-        _shownQuery = "\0";
+        _shown = null;
+        _emptyShown = false;
+        _togglePretty = null;
+        _iconToken++;
+        _iconKey = null;
+        _sourceIcon.Source = null;
+        _sourceIcon.Visibility = Visibility.Collapsed;
         ActiveLinkLens = null;
         _bodyHost.Children.Clear();
         _headerBorder.Visibility = Visibility.Collapsed;
@@ -187,14 +193,30 @@ internal sealed partial class ClipSplitPreview : Grid
     public void Show(ClipEntry? entry, int index, string query, double scale, bool prettyJson, Func<ClipEntry, string> displayText, Action togglePretty)
     {
         var dark = Theme.EffectiveTheme == ElementTheme.Dark;
-        Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x19, 0x19, 0x1E) : Colors.White);
-        var divider = new SolidColorBrush(dark ? Color.FromArgb(255, 0x26, 0x26, 0x2E) : Color.FromArgb(255, 0xE6, 0xE6, 0xEC));
-        _headerBorder.BorderBrush = divider;
-        _footerBorder.BorderBrush = divider;
+        var changedTheme = _dark != dark;
+        if (changedTheme)
+        {
+            _dark = dark;
+            Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x19, 0x19, 0x1E) : Colors.White);
+            var divider = new SolidColorBrush(dark ? Color.FromArgb(255, 0x26, 0x26, 0x2E) : Color.FromArgb(255, 0xE6, 0xE6, 0xEC));
+            _headerBorder.BorderBrush = _footerBorder.BorderBrush = divider;
+            _typeBadge.Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x27, 0x27, 0x30) : Color.FromArgb(255, 0xF0, 0xF0, 0xF5));
+            _shortcutPill.Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x24, 0x24, 0x2C) : Color.FromArgb(255, 0xF4, 0xF4, 0xF8));
+            _shortcutPill.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(255, 0x33, 0x33, 0x3D) : Color.FromArgb(255, 0xE2, 0xE2, 0xE8));
+            _typeText.Foreground = _noteLine.Foreground = Theme.PrimaryText();
+            _shortcutText.Foreground = _metaPrimary.Foreground = Theme.SecondaryText();
+            _metaTime.Foreground = Theme.TertiaryText();
+        }
 
         if (entry is null)
         {
+            if (_emptyShown && !changedTheme)
+            {
+                return;
+            }
+
             Clear();
+            _emptyShown = true;
             _bodyHost.Children.Add(new TextBlock
             {
                 Text = T("选择左侧条目即可在此完整预览"),
@@ -206,14 +228,13 @@ internal sealed partial class ClipSplitPreview : Grid
             return;
         }
 
+        _emptyShown = false;
         _headerBorder.Visibility = Visibility.Visible;
         _footerBorder.Visibility = Visibility.Visible;
         _togglePretty = togglePretty;
 
         var form = entry.Form;
-        _typeBadge.Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x27, 0x27, 0x30) : Color.FromArgb(255, 0xF0, 0xF0, 0xF5));
         _typeText.Text = ClipLensView.TypeTitle(entry, form);
-        _typeText.Foreground = Theme.PrimaryText();
         _starIcon.Visibility = entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
 
         _prettyButton.Visibility = form == ContentForm.Json ? Visibility.Visible : Visibility.Collapsed;
@@ -222,16 +243,12 @@ internal sealed partial class ClipSplitPreview : Grid
             _prettyButton.Content = prettyJson ? T("原文") : T("美化");
         }
 
-        _shortcutPill.Background = new SolidColorBrush(dark ? Color.FromArgb(255, 0x24, 0x24, 0x2C) : Color.FromArgb(255, 0xF4, 0xF4, 0xF8));
-        _shortcutPill.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(255, 0x33, 0x33, 0x3D) : Color.FromArgb(255, 0xE2, 0xE2, 0xE8));
-        _shortcutText.Foreground = Theme.SecondaryText();
         _shortcutText.Text = index is >= 0 and < 9 ? $"Ctrl+{index + 1} · Enter" : "Enter";
 
-        if (_shownId != entry.Id || _shownQuery != query || (form == ContentForm.Json && _shownPretty != prettyJson))
+        var key = ClipPreviewKey.For(entry, query, scale, dark, form == ContentForm.Json && prettyJson);
+        if (_shown != key)
         {
-            _shownId = entry.Id;
-            _shownQuery = query;
-            _shownPretty = prettyJson;
+            _shown = key;
             ActiveLinkLens = null;
             _bodyHost.Children.Clear();
             _bodyHost.Children.Add(BuildPreviewBody(entry, form, query, scale, displayText, dark));
@@ -239,6 +256,28 @@ internal sealed partial class ClipSplitPreview : Grid
         }
 
         // 元信息栏
+        if (_iconKey != (entry.SourceExe, scale))
+        {
+            _iconKey = (entry.SourceExe, scale);
+            UpdateSourceIcon(entry, scale);
+        }
+
+        _metaPrimary.Text = ClipCardView.FooterDetail(entry);
+        _metaTime.Text = $"{ClipLensView.ExactTime(entry.CopiedAt)} · {ClipRowView.Relative(entry.CopiedAt)}";
+
+        if (!string.IsNullOrWhiteSpace(entry.Note))
+        {
+            _noteLine.Text = $"{T("备注")}：{entry.Note.Trim()}";
+            _noteLine.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _noteLine.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateSourceIcon(ClipEntry entry, double scale)
+    {
         _sourceIcon.Visibility = Visibility.Collapsed;
         _sourceIcon.Source = null;
         var token = ++_iconToken;
@@ -259,22 +298,6 @@ internal sealed partial class ClipSplitPreview : Grid
             {
                 ShowApp(cached);
             }
-        }
-
-        _metaPrimary.Text = ClipCardView.FooterDetail(entry);
-        _metaPrimary.Foreground = Theme.SecondaryText();
-        _metaTime.Text = $"{ClipLensView.ExactTime(entry.CopiedAt)} · {ClipRowView.Relative(entry.CopiedAt)}";
-        _metaTime.Foreground = Theme.TertiaryText();
-
-        if (!string.IsNullOrWhiteSpace(entry.Note))
-        {
-            _noteLine.Text = $"{T("备注")}：{entry.Note.Trim()}";
-            _noteLine.Foreground = Theme.PrimaryText();
-            _noteLine.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            _noteLine.Visibility = Visibility.Collapsed;
         }
     }
 

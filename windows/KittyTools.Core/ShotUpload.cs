@@ -460,7 +460,7 @@ public static partial class ShotUpload
         }
 
         var signed = SigV4.Headers(
-            method.Method, url, type, TranslateSigning.Sha256Hex(body), config.KeyId, secret, config.RegionName, DateTimeOffset.UtcNow);
+            method.Method, url, type, SigV4.Sha256Hex(body), config.KeyId, secret, config.RegionName, DateTimeOffset.UtcNow);
         foreach (var (name, value) in signed)
         {
             // 内容类型在正文上

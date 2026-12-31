@@ -1,89 +1,20 @@
-// 第三版第 2 批的纯函数单测：云厂商签名、语言码、查词判断、历史导出、快捷键/格式边界。
 using KittyTools.Core;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace KittyTools.Tests;
 
 [TestClass]
-public sealed class TranslateSigningTests
+public sealed class UploadHashTests
 {
-    [TestMethod]
-    public void BaiduSignIsMd5OfConcatenation()
-    {
-        Assert.AreEqual(
-            "e96213d384c6cf4bb4473c6ed74451b5",
-            TranslateSigning.BaiduSign("app123", "hello world", "987654", "secret"));
-        Assert.AreEqual(
-            "5d41402abc4b2a76b9719d911017c592",
-            TranslateSigning.BaiduSign(string.Empty, "hello", string.Empty, string.Empty));
-    }
-
-    [TestMethod]
-    public void YoudaoSignUsesShortInputRule()
-    {
-        // mac ProviderSigningTests 里的固定向量（前 10 字 + 字数 + 后 10 字）。
-        var text = "这是一段超过二十个字的中文文本，用来测试有道签名的截断规则是否正确";
-        Assert.AreEqual(
-            "460d2560f033e6e5421c6dac276a5eedff8ff116a18054c0a1fb7c0caddde8ab",
-            TranslateSigning.YoudaoSign("app123", text, "salt-789", "1790000000", "secret456"));
-    }
-
     [TestMethod]
     public void HmacAndShaAreLowercaseHex()
     {
         Assert.AreEqual(
             "8b5f48702995c1598c573db1e21866a9b825d4a794d169d7060a03605796360b",
-            TranslateSigning.HmacHex("secret"u8.ToArray(), "message"));
+            SigV4.HmacHex("secret"u8.ToArray(), "message"));
         Assert.AreEqual(
             "6186b9a6bb71c680cad0eabad38447c21c35e35fb4b8028cea6178c211d1cbfe",
-            TranslateSigning.Sha256Hex("appKey中文测试abcdef"));
-    }
-
-    [TestMethod]
-    public void VolcengineHeadersAreStableAndSigned()
-    {
-        // mac ProviderSigningTests 的固定向量。
-        var body = "{\"TargetLanguage\":\"zh\",\"TextList\":[\"Hello\"]}"u8.ToArray();
-        var date = DateTimeOffset.FromUnixTimeSeconds(1_790_000_000).UtcDateTime;
-        var headers = TranslateSigning.VolcengineHeaders("AKLTexample", "secretExample==", body, date);
-        Assert.AreEqual("20260921T141320Z", headers["X-Date"]);
-        Assert.AreEqual(
-            "HMAC-SHA256 Credential=AKLTexample/20260921/cn-north-1/translate/request, " +
-            "SignedHeaders=content-type;host;x-content-sha256;x-date, " +
-            "Signature=b4cb639f34c3dfde96cf8f999f0b73c489dfdd13ddb97c584ac223d61aaa9de7",
-            headers["Authorization"]);
-    }
-
-    [TestMethod]
-    public void TencentHeadersFollowTc3()
-    {
-        // mac ProviderSigningTests 的固定向量。
-        var body = "{\"SourceText\":\"Hello\",\"Source\":\"auto\",\"Target\":\"zh\",\"ProjectId\":0}"u8.ToArray();
-        var headers = TranslateSigning.TencentHeaders("AKIDexample", "tencentSecret", body, 1_790_000_000);
-        Assert.AreEqual(
-            "TC3-HMAC-SHA256 Credential=AKIDexample/2026-09-21/tmt/tc3_request, " +
-            "SignedHeaders=content-type;host, " +
-            "Signature=b2508c75f3a556c695d9ad2be875ee2c23d68274afc02489fe9ea255693d9403",
-            headers["Authorization"]);
-        Assert.AreEqual("TextTranslate", headers["X-TC-Action"]);
-        Assert.AreEqual("1790000000", headers["X-TC-Timestamp"]);
-    }
-
-    [TestMethod]
-    public void LanguageCodesMatchTheProviders()
-    {
-        Assert.AreEqual("zh", TranslateSigning.BaiduCode("zh-Hans"));
-        Assert.AreEqual("cht", TranslateSigning.BaiduCode("zh-Hant"));
-        Assert.AreEqual("jp", TranslateSigning.BaiduCode("ja"));
-        Assert.AreEqual("kor", TranslateSigning.BaiduCode("ko"));
-        Assert.AreEqual("fra", TranslateSigning.BaiduCode("fr"));
-        Assert.AreEqual("spa", TranslateSigning.BaiduCode("es"));
-        Assert.AreEqual("auto", TranslateSigning.BaiduCode(null));
-
-        Assert.AreEqual("zh-CHS", TranslateSigning.YoudaoCode("zh-Hans"));
-        Assert.AreEqual("zh-CHT", TranslateSigning.YoudaoCode("zh-Hant"));
-        Assert.AreEqual("zh", TranslateSigning.VolcengineCode("zh-Hans"));
-        Assert.AreEqual("zh-TW", TranslateSigning.TencentCode("zh-Hant"));
+            SigV4.Sha256Hex("appKey中文测试abcdef"));
     }
 }
 

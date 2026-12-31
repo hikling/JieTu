@@ -11,11 +11,9 @@ namespace KittyTools.Core;
 
 public static partial class ArchiveMacCheck
 {
-    /// <summary>mac TranslateService.Kind 的全部值。</summary>
-    public static readonly IReadOnlySet<string> ServiceKinds = new HashSet<string>
-    {
-        "zhipu", "baidu", "youdao", "google", "deepl", "microsoft", "volcengine", "tencent", "apple", "youdaoDict", "bilibili", "aliyun", "ai",
-    };
+    /// <summary>旧备份的类型仍能通过格式检查，实际恢复时会过滤退役服务。</summary>
+    public static bool KnownService(string kind)
+        => TranslateSession.IsFreeKind(kind) || TranslateSession.IsRetired(kind) || kind is "apple" or "ai";
 
     /// <summary>mac TranslateService.AIProtocol 的全部值。</summary>
     public static readonly IReadOnlySet<string> AiProtocols = new HashSet<string> { "openai", "azure", "anthropic" };
@@ -84,7 +82,7 @@ public static partial class ArchiveMacCheck
         {
             var at = $"translateServices[{index}]";
             Need(Is(service, "id", JsonValueKind.String), at + ".id");
-            Need(service.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && ServiceKinds.Contains(kind.GetString()!), at + ".kind");
+            Need(service.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && KnownService(kind.GetString()!), at + ".kind");
             Need(Is(service, "name", JsonValueKind.String), at + ".name");
             Need(IsBool(service, "isEnabled"), at + ".isEnabled");
             Need(Optional(service, "model", JsonValueKind.String) && Optional(service, "baseURL", JsonValueKind.String) &&

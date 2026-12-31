@@ -211,6 +211,7 @@ internal sealed partial class SelectionOverlayWindow
 
         _showingOriginal = false;
         _card = null;
+        _cardTranslation = string.Empty;
         _cardToggle = null;
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot) is DependencyObject element && IsInside(element, card);
         _root.Children.Remove(card);
@@ -253,7 +254,7 @@ internal sealed partial class SelectionOverlayWindow
         }
 
         _showingOriginal = !_showingOriginal;
-        Paste(_showingOriginal ? original : translated, _translatedRect);
+        Paste(_showingOriginal ? original : translated, _translatedRect, _showingOriginal ? translated : original);
         if (_cardToggle is { } toggle)
         {
             // 看着原文时图标是强调色、不加底（mac 的眼睛另换成实心的，Fluent 没有实心的眼睛）
@@ -327,19 +328,4 @@ internal sealed partial class SelectionOverlayWindow
     /// <summary>原文那行：换行、连续空白并成一个空格（一行显示）。</summary>
     private static string OneLine(string text)
         => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    /// <summary>截图自检：照真的那条路挂一张卡片（leftovers：列两段放不下的；否则只有窄栏）。</summary>
-    internal void ShowProbeTranslationCard(bool leftovers)
-    {
-        var items = leftovers
-            ? new List<(string, string)>
-            {
-                ("识别元素的默认值改为关闭，保留原色以便验证", "Change the default value of the recognition element to off, and keep the original color for verification."),
-                ("设置 › 截图 › 截图翻译时把译文直接盖回截图上", "Settings › Screenshot › Put the translation back onto the screenshot when translating a screenshot"),
-            }
-            : new List<(string, string)>();
-        ShowTranslationCard(items, string.Join("\n\n", items.Select(item => item.Item2)) is { Length: > 0 } all ? all : "Usage steps", toggles: true);
-    }
-
-    internal void CloseProbeTranslationCard() => CloseTranslationCard();
 }

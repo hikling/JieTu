@@ -169,11 +169,11 @@ internal sealed partial class SettingsWindow
     {
         AddSubpageHeader("translate", "services", () => ServicesValue(store));
         var listName = T("翻译服务（拖动排序）");
-        _addServiceButton = AddServiceButton(store);
+        var addServiceButton = AddServiceButton(store);
         // PLAN-v29 T5：照 mac（mac 是「除了系统翻译（离线，macOS 26 起），原文都要…」；Windows 没有能用的系统翻译，去掉前半句）
         _content.Children.Add(Anchor("translate.services", (FrameworkElement)SettingsUi.Section(T("已添加的服务"), null,
             T("原文都要联网发给所选的服务。拖动调整顺序，结果按这个顺序显示；排在最前、翻译成功的那个服务的结果写入历史、用于自动复制和收藏。点一行进入设置。删掉的内置服务可以从「+」加回来，密钥还在。"),
-            ListEditBar(listName, _addServiceButton))));
+            ListEditBar(listName, addServiceButton))));
         // 拖动排序（mac 有序列表，N12）；右键的上移 / 下移照旧。
         var services = store.Services.ToList();
         var serviceRows = services.Select((service, index) => ServiceRow(store, service, index, services.Count)).ToList();
@@ -483,32 +483,18 @@ internal sealed partial class SettingsWindow
         BuildPage("translate");
     }
 
-    /// <summary>
-    /// 「添加服务」（组标题右边的「+」）：还没加的内置服务（带图标；不花钱的一节「免费」排最前，其余一节「要填密钥」，PLAN-v22 F2）｜
-    /// 「AI 服务」子菜单（9 家预设 + 自定义 / Azure）。
-    /// 内置的加回来直接启用（密钥是删之前留下的）；AI 服务等测试连接成功再自动启用。加完推进详情（AI 服务光标落在 API Key）。
-    /// </summary>
+    /// <summary>免费内置服务和两个 API 预设平铺。已添加的内置服务不重复列出，API 可配置多个实例。</summary>
     private Button AddServiceButton(TranslateServiceStore store)
     {
-        // 「+」贴着右边：菜单往左展开（同别的列表）
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
-        var missing = store.MissingBuiltins.ToList();
-        foreach (var (title, kinds) in new[]
-                 {
-                     (T("免费"), missing.Where(TranslateSession.IsFreeKind).ToList()),
-                     (T("要填密钥"), missing.Where(kind => !TranslateSession.IsFreeKind(kind)).ToList()),
-                 })
-        {
-            if (kinds.Count == 0)
-            {
-                continue;
-            }
+        void Header(string title) => menu.Items.Add(new MenuFlyoutItem { Text = title, IsEnabled = false, FontSize = 12 });
 
-            // WinUI 的 MenuFlyout 没有分节标题：用一行不能点的小字代替（mac Section）
-            menu.Items.Add(new MenuFlyoutItem { Text = title, IsEnabled = false, FontSize = 12 });
-            foreach (var kind in kinds)
+        var missing = store.MissingBuiltins.ToList();
+        if (missing.Count > 0)
+        {
+            Header(T("免费"));
+            foreach (var kind in missing)
             {
-                // 智谱的默认名带着「（免费）」：已经在「免费」那一节里了
                 var item = new MenuFlyoutItem
                 {
                     Text = TranslateCardView.DisplayName(TranslateKinds.DefaultName(kind)),
@@ -516,9 +502,7 @@ internal sealed partial class SettingsWindow
                 };
                 item.Click += (_, _) =>
                 {
-                    var service = store.AddBuiltin(kind);
-                    service.Enabled = true;
-                    store.Save();
+                    var service = store.EnableBuiltin(kind);
                     OpenServiceDetail(service.Id);
                 };
                 menu.Items.Add(item);
@@ -527,44 +511,19 @@ internal sealed partial class SettingsWindow
             menu.Items.Add(new MenuFlyoutSeparator());
         }
 
-        // 子菜单是复数的「AI 服务」，仅保留 OpenAI 与 DeepSeek
-        var ai = new MenuFlyoutSubItem { Text = L10n.Id("translate.add.aiServices", "AI 服务") };
+        Header(T("API 服务"));
         foreach (var preset in TranslatePresets.Ai)
         {
             var item = new MenuFlyoutItem { Text = preset.Name, Icon = MenuLogo(preset.Create()) };
             item.Click += (_, _) => OpenServiceDetail(store.AddAi(preset).Id, focusKey: true);
-            ai.Items.Add(item);
+            menu.Items.Add(item);
         }
 
-        menu.Items.Add(ai);
         var add = new Button { Flyout = menu };
         AutomationProperties.SetName(add, T("添加翻译服务"));
         ToolTipService.SetToolTip(add, T("添加翻译服务"));
         return add;
     }
-
-    private Button? _addServiceButton;
-
-    /// <summary>UI 截图自检（PLAN-v22 F2）：在「翻译服务」子页打开「+」的菜单；CloseAddServiceMenuForProbe 关它。</summary>
-    internal void OpenAddServiceMenuForProbe()
-    {
-        if (_addServiceButton is { Flyout: { } flyout } button)
-        {
-            // 平时菜单是单独的弹出窗口（可以伸出设置窗），只抓设置窗拍不到：自检里关在窗口里画。
-            // 关在窗口里时菜单的亚克力在抓图里是透明的（底下的服务行透上来），垫一层卡片实色
-            flyout.ShouldConstrainToRootBounds = true;
-            if (flyout is MenuFlyout menu)
-            {
-                var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = Theme.Style("DefaultMenuFlyoutPresenterStyle") };
-                style.Setters.Add(new Setter(Control.BackgroundProperty, Theme.Brush("Kitty.CardSolid", Theme.Argb(255, 251, 251, 251))));
-                menu.MenuFlyoutPresenterStyle = style;
-            }
-
-            flyout.ShowAt(button);
-        }
-    }
-
-    internal void CloseAddServiceMenuForProbe() => _addServiceButton?.Flyout?.Hide();
 
     /// <summary>菜单项上的服务 logo（没有官方 logo 的就不放图标）。</summary>
     private static IconElement? MenuLogo(TranslateServiceConfig service)
@@ -581,19 +540,13 @@ internal sealed partial class SettingsWindow
                 ? (T("未填密钥"), true)
                 : (TranslatePresets.ZhipuModel(service.Model), false),
             TranslateKinds.Ai => AiProviderStatus(store, service),
-            TranslateKinds.DeepL => service.UsesDeepLX == true
-                ? string.IsNullOrWhiteSpace(service.BaseUrl) ? (T("未填 DeepLX 地址"), true) : (T("DeepLX（自建）"), false)
-                : store.Secret(service) is null ? (T("未填密钥"), true) : (T("官方 API"), false),
             // 「免费」是服务行上的标签（PLAN-v22 F3），这里不再写
             TranslateKinds.Microsoft => (store.Secret(service) is null ? T("Edge 接口") : T("Azure 翻译"), false),
             TranslateKinds.YoudaoDict => (T("只查单词"), false),
             TranslateKinds.Bilibili => (BiliIndexProvider.Model(service.Model), false),
             // 系统翻译、不认识的种类：留在列表里（同步、导出原样带回去），翻译时不开卡（V2、V3）
             TranslateKinds.Apple => (T("只在 Mac 上能用"), false),
-            _ when !TranslateKinds.IsRunnable(service.Kind) => (T("这一版不认识这个服务，更新后可用"), false),
-            _ => TranslateKinds.SecretFields(service.Kind).All(field => store.Secret(service, field) is not null)
-                ? (T("已填密钥"), false)
-                : (T("未填密钥"), true),
+            _ => (T("这一版不认识这个服务，更新后可用"), false),
         };
         return (text, missing && service.Enabled);
     }
@@ -755,41 +708,12 @@ internal sealed partial class SettingsWindow
                 modelRow.Children.Add(fetching);
                 _content.Children.Add(SettingsUi.Card(T("模型"), string.Empty, modelRow));
                 break;
-            case TranslateKinds.DeepL:
-                var deepLx = Field(service.BaseUrl ?? string.Empty, T("如 http://127.0.0.1:1188/translate"), text =>
-                {
-                    service.BaseUrl = text.Trim();
-                    Save();
-                });
-                var deepLxCard = SettingsUi.Card(T("DeepLX 地址"), string.Empty, deepLx);
-                deepLxCard.Visibility = service.UsesDeepLX == true ? Visibility.Visible : Visibility.Collapsed;
-                _content.Children.Add(SettingsUi.Card(T("接口"), string.Empty,
-                    SettingsUi.Segmented(new[] { T("官方 API"), T("DeepLX（自建）") }, service.UsesDeepLX == true ? 1 : 0, index =>
-                    {
-                        service.UsesDeepLX = index == 1;
-                        deepLxCard.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-                        Save();
-                    }, T("接口"))));
-                _content.Children.Add(deepLxCard);
-                break;
             case TranslateKinds.Microsoft:
                 _content.Children.Add(SettingsUi.Card(T("区域"), string.Empty, Field(service.Region ?? string.Empty, T("填了 Key 才需要，如 eastasia"), text =>
                 {
                     service.Region = text.Trim().Length == 0 ? null : text.Trim();
                     Save();
                 })));
-                break;
-            case TranslateKinds.Aliyun:
-                // 要先开通机器翻译、再建 AccessKey（PLAN-v49 T1，mac 2026-12-18）：两个控制台各一颗按钮
-                var activate = new Button { Content = T("开通") };
-                activate.Click += (_, _) => LauncherOpeners.Start("https://mt.console.aliyun.com/basic");
-                var createKey = new Button { Content = T("建 AccessKey") };
-                createKey.Click += (_, _) => LauncherOpeners.Start("https://ram.console.aliyun.com/users");
-                _content.Children.Add(SettingsUi.Card(
-                    T("开通和密钥"),
-                    T("先开通机器翻译，再建一个只授权机器翻译的 RAM 用户、用它的 AccessKey"),
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { activate, createKey } },
-                    info: T("RAM 用户在 访问控制 › 用户 里建，授权 AliyunMTFullAccess。主账号的 AccessKey 能动整个账号，不建议填。")));
                 break;
         }
 
@@ -802,11 +726,6 @@ internal sealed partial class SettingsWindow
         else if (service.Kind == TranslateKinds.Zhipu)
         {
             _content.Children.Add(SettingsUi.Footnote(T("要翻译的文字会发到智谱的服务器；开着复制即译时，复制的文字也会发过去。")));
-        }
-        else if (service.Kind == TranslateKinds.Aliyun)
-        {
-            // 文字发到哪、免费额度用完会扣钱（mac 2026-12-18）
-            _content.Children.Add(SettingsUi.Footnote(T("要翻译的文字会发到阿里云（华东 1 杭州）的服务器。每月前 100 万字符免费，超出后按量收费、记在你的阿里云账单上。")));
         }
 
         // 系统翻译、不认识的种类：只有启用开关（V2、V3）
@@ -869,36 +788,27 @@ internal sealed partial class SettingsWindow
         }
 
         // ---- 密钥：预先填好已存的（掩码显示），改了就存；清空就删掉。不用 key 的（有道词典）没有这一节
-        var secretFields = TranslateKinds.SecretFields(service.Kind);
-        if (secretFields.Length > 0)
+        if (TranslateKinds.SecretField(service.Kind) is not null)
         {
             _content.Children.Add(SettingsUi.Section(T("密钥")));
-        }
-
-        foreach (var field in secretFields)
-        {
             var box = new PasswordBox
             {
-                Password = store.Secret(service, field) ?? string.Empty,
+                Password = store.Secret(service) ?? string.Empty,
                 PlaceholderText = SecretPrompt(service.Kind),
                 Width = 260,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            AutomationProperties.SetName(box, TranslateKinds.SecretLabel(service.Kind, field));
+            AutomationProperties.SetName(box, TranslateKinds.SecretLabel(service.Kind));
             box.PasswordChanged += (_, _) =>
             {
                 var value = box.Password.Trim();
-                store.SetSecret(service, value.Length == 0 ? null : value, field);
+                store.SetSecret(service, value.Length == 0 ? null : value);
                 RefreshStatus();
                 autoFetch?.Restart();
                 syncRefresh?.Invoke();
             };
-            _content.Children.Add(SettingsUi.Card(TranslateKinds.SecretLabel(service.Kind, field), string.Empty, box));
-            apiKey ??= box;
-        }
-
-        if (secretFields.Length > 0)
-        {
+            _content.Children.Add(SettingsUi.Card(TranslateKinds.SecretLabel(service.Kind), string.Empty, box));
+            apiKey = box;
             _content.Children.Add(SettingsUi.Footnote(T("只存在这台电脑的凭据管理器里。")));
         }
 
@@ -1159,7 +1069,6 @@ internal sealed partial class SettingsWindow
     {
         TranslateKinds.Zhipu => TranslateServiceStore.BuiltinZhipuKey is not null ? T("留空使用内置免费额度") : string.Empty,
         TranslateKinds.Ai => T("本机模型可留空"),
-        TranslateKinds.DeepL => T("免费版以 :fx 结尾"),
         TranslateKinds.Microsoft => T("留空使用免费的 Edge 接口"),
         _ => string.Empty,
     };

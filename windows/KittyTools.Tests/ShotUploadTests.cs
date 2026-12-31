@@ -61,7 +61,7 @@ public sealed class ShotUploadTests
         Assert.AreEqual(
             "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\n" + emptyHash, request);
         Assert.AreEqual("host;x-amz-date", signed);
-        Assert.AreEqual("bb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63", TranslateSigning.Sha256Hex(request));
+        Assert.AreEqual("bb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63", SigV4.Sha256Hex(request));
         const string scope = "20150830/us-east-1/service/aws4_request";
         var toSign = SigV4.StringToSign("20150830T123600Z", scope, request);
         Assert.AreEqual(
@@ -76,7 +76,7 @@ public sealed class ShotUploadTests
     [TestMethod]
     public void S3PutObjectVector()
     {
-        var hash = TranslateSigning.Sha256Hex(Encoding.UTF8.GetBytes("Welcome to Amazon S3."));
+        var hash = SigV4.Sha256Hex(Encoding.UTF8.GetBytes("Welcome to Amazon S3."));
         Assert.AreEqual("44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072", hash);
         // 对象名里的 $ 转义成 %24（字母数字和 - . _ ~ 以外的都转）
         Assert.AreEqual("test%24file.text", ShotUpload.Encoded(new[] { "test$file.text" }));
@@ -92,7 +92,7 @@ public sealed class ShotUploadTests
             },
             hash);
         Assert.AreEqual("date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class", signed);
-        Assert.AreEqual("9e0e90d9c76de8fa5b200d8c849cd5b8dc7a3be3951ddb7f6a76b4158342019d", TranslateSigning.Sha256Hex(request));
+        Assert.AreEqual("9e0e90d9c76de8fa5b200d8c849cd5b8dc7a3be3951ddb7f6a76b4158342019d", SigV4.Sha256Hex(request));
         var toSign = SigV4.StringToSign("20130524T000000Z", "20130524/us-east-1/s3/aws4_request", request);
         Assert.AreEqual(
             "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd",

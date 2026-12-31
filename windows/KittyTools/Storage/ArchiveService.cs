@@ -184,7 +184,6 @@ internal static class ArchiveService
                     ? protocol
                     : null,
                 Region = service.Region,
-                UsesDeepLX = service.UsesDeepLX,
                 ExplainsSentences = service.ExplainsSentences == true ? true : null,
                 ExtraPrompt = ExtraPrompt.Cleaned(service.ExtraPrompt),
                 ExtraBody = service.Kind == TranslateKinds.Ai ? ExtraBody.Cleaned(service.ExtraBody) : null,
@@ -274,6 +273,12 @@ internal static class ArchiveService
             {
                 foreach (var entry in services)
                 {
+                    // 解开旧档案时仍要使用完整的原始列表，应用配置时才跳过退役服务。
+                    if (TranslateSession.IsRetired(entry.Kind))
+                    {
+                        continue;
+                    }
+
                     var service = store.Services.FirstOrDefault(item => item.Id == entry.Id);
                     if (service is null)
                     {
@@ -294,7 +299,6 @@ internal static class ArchiveService
                     service.BaseUrl = entry.BaseUrl ?? service.BaseUrl;
                     service.Protocol = entry.AiProtocol ?? service.Protocol;
                     service.Region = entry.Region ?? service.Region;
-                    service.UsesDeepLX = entry.UsesDeepLX ?? service.UsesDeepLX;
                     // 讲解照文件（没写 = 关，同 mac 整条换成文件的）；附加要求文件里没有时留本机写的（mac mergeServices：旧版本导出的文件不带它）
                     service.ExplainsSentences = entry.ExplainsSentences == true ? true : null;
                     service.ExtraPrompt = ExtraPrompt.Cleaned(entry.ExtraPrompt) ?? service.ExtraPrompt;
@@ -336,8 +340,7 @@ internal static class ArchiveService
 
             if (secrets is not null && archive.TranslateServices is { Count: > 0 } secretServices)
             {
-                ApplySecrets(secrets, secretServices);
-                outcome.Secrets = secrets.Count;
+                outcome.Secrets = ApplySecrets(secrets, secretServices);
             }
 
             Log.Info($"archive.applied clips={outcome.ClipsAdded} words={outcome.WordsAdded} notes={outcome.NotesAdded}+{outcome.NotesUpdated} " +
@@ -611,6 +614,8 @@ internal static class ArchiveService
             writer.WriteString("screenshotCopyAs", settings.ScreenshotCopyAs); // PLAN-v15，键名和值同 mac
             // PLAN-v16 S1 / S2，键名同 mac
             writer.WriteBoolean("translateScreenshotOverlay", settings.TranslateScreenshotOverlay);
+            writer.WriteBoolean("screenshotHoverWindow", settings.ScreenshotHoverWindow);
+            writer.WriteBoolean("screenshotSnapEdges", settings.ScreenshotSnapEdges);
             writer.WriteBoolean("screenshotKeepsColors", settings.ScreenshotKeepsColors);
             writer.WriteBoolean("captureFreezesPointerScreen", settings.CaptureFreezesPointerScreen); // 2026-12-20，键名同 mac
             // PLAN-v50，键名和值同 mac
@@ -807,6 +812,12 @@ internal static class ArchiveService
                     break;
                 case "translateScreenshotOverlay" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                     settings.TranslateScreenshotOverlay = value.GetBoolean();
+                    break;
+                case "screenshotHoverWindow" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    settings.ScreenshotHoverWindow = value.GetBoolean();
+                    break;
+                case "screenshotSnapEdges" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    settings.ScreenshotSnapEdges = value.GetBoolean();
                     break;
                 case "screenshotKeepsColors" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                     settings.ScreenshotKeepsColors = value.GetBoolean();
@@ -1018,48 +1029,36 @@ internal static class ArchiveService
 
         foreach (var entry in services)
         {
-            if (store.Find(entry.Id!) is not { } service)
+            if (!TranslateSession.IsRetired(entry.Kind) && store.Find(entry.Id!) is { } service &&
+                TranslateKinds.SecretField(service.Kind) is { } field && store.Secret(service) is { } value)
             {
-                continue;
-            }
-
-            foreach (var field in TranslateKinds.SecretFields(service.Kind))
-            {
-                if (store.Secret(service, field) is { } value)
-                {
-                    secrets[$"{service.Id}.{field}"] = value;
-                }
+                secrets[$"{service.Id}.{field}"] = value;
             }
         }
 
         return secrets;
     }
 
-    private static void ApplySecrets(
-        Dictionary<string, string> secrets, List<SettingsArchive.ArchiveService> services)
+    private static int ApplySecrets(Dictionary<string, string> secrets, List<SettingsArchive.ArchiveService> services)
     {
-        var store = TranslateServiceStore.Instance;
-        if (store is null)
+        var count = 0;
+        if (TranslateServiceStore.Instance is not { } store)
         {
-            return;
+            return count;
         }
 
         foreach (var entry in services)
         {
-            if (store.Find(entry.Id!) is not { } service)
+            if (!TranslateSession.IsRetired(entry.Kind) && store.Find(entry.Id!) is { } service && service.Kind == entry.Kind &&
+                TranslateKinds.SecretField(service.Kind) is { } field &&
+                secrets.TryGetValue($"{service.Id}.{field}", out var value) && value.Length is > 0 and <= 4096)
             {
-                continue;
-            }
-
-            foreach (var field in TranslateKinds.SecretFields(service.Kind))
-            {
-                if (secrets.TryGetValue($"{service.Id}.{field}", out var value) &&
-                    !string.IsNullOrEmpty(value) && value.Length <= 4096)
-                {
-                    store.SetSecret(service, value, field);
-                }
+                store.SetSecret(service, value);
+                count++;
             }
         }
+
+        return count;
     }
 }
 

@@ -157,14 +157,18 @@ public static class AiOverlayProtocol
     /// </summary>
     public static List<(OverlaySegment Segment, string Translation)> BuildSegments(
         AiOverlayResult result,
-        OverlayPixels pixels)
+        OverlayPixels pixels,
+        IReadOnlyList<OverlaySegment>? previousLayout = null,
+        List<(string Source, string Translation)>? unplaced = null)
     {
-        var list = new List<(OverlaySegment, string)>();
+        var list = new List<(OverlaySegment, string)>(result.Blocks.Count);
         if (pixels.Width <= 0 || pixels.Height <= 0 || result.Blocks.Count == 0)
         {
             return list;
         }
 
+        // 同一张图多次识别时，模型可能轻微改变坐标或行数。只匹配原文相同且位置高度重叠的块。
+        var previous = previousLayout?.ToLookup(segment => segment.Text, StringComparer.Ordinal);
         foreach (var block in result.Blocks)
         {
             var x1 = Math.Clamp((int)Math.Floor(block.Left * pixels.Width / 1000.0), 0, pixels.Width - 1);
@@ -174,6 +178,7 @@ public static class AiOverlayProtocol
 
             if (x2 - x1 < 4 || y2 - y1 < 4)
             {
+                unplaced?.Add((block.Source, block.Translation));
                 continue;
             }
 
@@ -182,17 +187,25 @@ public static class AiOverlayProtocol
             var h = sy2 - sy1;
             if (w < 4 || h < 4)
             {
+                unplaced?.Add((block.Source, block.Translation));
                 continue;
             }
 
-            var lineCount = Math.Max(1, block.Lines);
-            var lineHeight = Math.Clamp(h / (double)lineCount, 10.0, Math.Max(10.0, h));
+            // 远端行数只作初值，绝不允许它扩大到超过可见像素能容纳的范围。
+            var lineCount = Math.Clamp(block.Lines, 1, Math.Max(1, h / 4));
+            var lineHeight = Math.Clamp(h / (double)lineCount, Math.Min(8, h), h);
 
             // 翻成左下原点（ScreenshotOverlay.Compose 约定）
             var bottomY = pixels.Height - sy2;
             var rect = new OverlayRect(sx1, bottomY, w, h);
-            var segment = new OverlaySegment
+            var prior = previous?[block.Source].FirstOrDefault(candidate =>
             {
+                var overlap = rect.Intersection(candidate.Box);
+                return overlap.Width * overlap.Height >= 0.7 * Math.Max(w * (double)h, candidate.Box.Width * candidate.Box.Height);
+            });
+            var segment = prior ?? new OverlaySegment
+            {
+                FromVision = true,
                 Box = rect,
                 Text = block.Source,
                 LineHeight = lineHeight,

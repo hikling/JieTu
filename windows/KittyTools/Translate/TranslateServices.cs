@@ -3,7 +3,6 @@
 // PLAN-v14：加了不用 key 的有道词典（youdaoDict，只查单词和短语）；mac 的系统翻译（apple）和以后不认识的种类
 // 留在列表里（同步、导出原样带回去），翻译时不开它们的卡，设置里灰字说明（V2、V3）。
 // PLAN-v29 R127：加了公开免费的哔哩哔哩 Index（bilibili，B 站的大模型翻译接口，照 mac 2026-11-27）。
-// PLAN-v49 T1：加了阿里云机器翻译（aliyun，要自己的 AccessKey，照 mac 2026-12-18）。
 using KittyTools.Core;
 using KittyTools.Infrastructure;
 
@@ -12,106 +11,49 @@ namespace KittyTools;
 internal static class TranslateKinds
 {
     public const string Zhipu = "zhipu";
-    public const string Google = "google";
-    public const string DeepL = "deepl";
     public const string Microsoft = "microsoft";
-    public const string Baidu = "baidu";
-    public const string Youdao = "youdao";
-    public const string Volcengine = "volcengine";
-    public const string Tencent = "tencent";
     public const string YoudaoDict = "youdaoDict";
 
     /// <summary>哔哩哔哩 Index（PLAN-v29 R127）：公开免费的大模型翻译接口，key 是公开的固定值，不进凭据管理器。</summary>
     public const string Bilibili = "bilibili";
 
-    /// <summary>阿里云机器翻译通用版（PLAN-v49 T1）：AccessKey ID + Secret，接入点写死华东 1（Core AliyunTranslate）。</summary>
-    public const string Aliyun = "aliyun";
-
     /// <summary>mac 的系统翻译（Translation 框架）：Windows 用不了，只认得它（V2）。</summary>
     public const string Apple = "apple";
     public const string Ai = "ai";
-
-    /// <summary>先后就是「添加服务」菜单里的先后（照 mac Kind 的顺序；系统翻译这里没有）。</summary>
-    public static readonly string[] All =
-    {
-        Zhipu, Baidu, Youdao, Google, DeepL, Microsoft, Volcengine, Tencent, YoudaoDict, Bilibili, Aliyun, Ai,
-    };
 
     /// <summary>词典类服务（有道词典）：只查单词和短语，不当主结果、不进静默替换（mac Kind.isDictionary）。</summary>
     public static bool IsDictionary(string kind) => kind == YoudaoDict;
 
     /// <summary>这一版能跑的种类：内置的和 AI 服务。系统翻译、不认识的种类不开卡（V2、V3）。</summary>
-    public static bool IsRunnable(string kind) => IsBuiltin(kind) || kind == Ai;
+    public static bool IsRunnable(string kind) => TranslateSession.IsFreeKind(kind) || kind == Ai;
 
     /// <summary>
     /// 显示的名字（PLAN-v37 C，mac TranslateService.displayName / displayName(stored:)）：存着的名字（服务列表、翻译历史里写入那一刻的）
     /// 还是哪个内置服务的中文默认名就按界面语言翻；改过名的是用户写的，原样。存的不动（同步、导出照旧是中文）。
     /// </summary>
     public static string DisplayName(string stored)
-        => All.Append(Apple).Any(kind => DefaultName(kind) == stored) ? T(stored) : stored;
+        => (stored == DefaultName(Apple) || TranslateSession.Builtins.Any(kind => DefaultName(kind) == stored)) ? T(stored) : stored;
 
     /// <summary>内置服务的默认名（存进设置的是这个中文原文，显示用 DisplayName）。</summary>
     public static string DefaultName(string kind) => kind switch
     {
         Zhipu => "智谱 GLM（免费）",
-        Google => "Google 翻译",
-        DeepL => "DeepL",
         Microsoft => "微软翻译",
-        Baidu => "百度翻译",
-        Youdao => "有道翻译",
-        Volcengine => "火山翻译",
-        Tencent => "腾讯翻译",
         YoudaoDict => "有道词典",
         Bilibili => "哔哩哔哩 Index",
-        Aliyun => "阿里云翻译",
         Apple => "系统翻译",
         _ => "AI 服务",
     };
 
-    /// <summary>
-    /// 内置服务要存进凭据管理器的字段（有的是两个）；AI 服务固定是 apiKey。不用 key 的（有道词典、系统翻译）和
-    /// 不认识的种类没有字段（空数组）：取第一个的地方用 SecretField，它有兜底。
-    /// </summary>
-    public static string[] SecretFields(string kind) => kind switch
+    /// <summary>沿用现有凭据名称。词典、Index 和不可运行的服务没有密钥。</summary>
+    public static string? SecretField(string kind) => kind switch
     {
-        YoudaoDict or Apple or Bilibili => System.Array.Empty<string>(),
-        Zhipu or Google or Ai => new[] { "apiKey" },
-        DeepL => new[] { "authKey" },
-        Microsoft => new[] { "subscriptionKey" },
-        Baidu => new[] { "appId", "secret" },
-        Youdao => new[] { "appKey", "appSecret" },
-        Volcengine => new[] { "accessKey", "secretKey" },
-        Tencent => new[] { "secretId", "secretKey" },
-        Aliyun => new[] { "accessKeyId", "accessKeySecret" },
-        _ => System.Array.Empty<string>(),
+        Zhipu or Ai => "apiKey",
+        Microsoft => "subscriptionKey",
+        _ => null,
     };
 
-    /// <summary>第一个字段（单字段的服务的旧写法都还用它）；没有字段的种类给 apiKey（读出来总是空的，不会越界）。</summary>
-    public static string SecretField(string kind) => SecretFields(kind) is { Length: > 0 } fields ? fields[0] : "apiKey";
-
-    public static string SecretLabel(string kind, string field) => (kind, field) switch
-    {
-        (DeepL, _) => "Auth Key",
-        (Microsoft, _) => "Key",
-        (Baidu, "appId") => "App ID",
-        // 「密钥」单独一个显式键（同 mac）：英文是 Secret Key，不和「密钥」组名（Keys）撞
-        (Baidu, _) => L10n.Id("translate.baidu.secret", "密钥"),
-        (Youdao, "appKey") => T("应用 ID"),
-        (Youdao, _) => T("应用密钥"),
-        (Volcengine, "accessKey") => "Access Key",
-        (Volcengine, _) => "Secret Key",
-        (Tencent, "secretId") => "SecretId",
-        (Tencent, _) => "SecretKey",
-        (Aliyun, "accessKeyId") => "AccessKey ID",
-        (Aliyun, _) => "AccessKey Secret",
-        _ => "API Key",
-    };
-
-    /// <summary>兼容只传种类的旧调用（标签只用于单字段服务）。</summary>
-    public static string SecretLabel(string kind) => SecretLabel(kind, SecretField(kind));
-
-    public static bool IsBuiltin(string kind)
-        => kind is Zhipu or Google or DeepL or Microsoft or Baidu or Youdao or Volcengine or Tencent or YoudaoDict or Bilibili or Aliyun;
+    public static string SecretLabel(string kind) => kind == Microsoft ? "Key" : "API Key";
 }
 
 internal sealed record AiPreset(string Name, AiProtocol Protocol, string BaseUrl)
@@ -155,6 +97,18 @@ internal sealed class TranslateServiceStore
         {
             _settings.TranslateServices = new List<TranslateServiceConfig> { Builtin(TranslateKinds.Zhipu) };
         }
+        else
+        {
+            // 只移除退役项，不改其余服务顺序、启用状态和系统凭据。全部退役时不擅自启用别的服务。
+            var removed = _settings.TranslateServices.Where(item => TranslateSession.IsRetired(item.Kind))
+                .Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            if (removed.Count > 0)
+            {
+                _settings.TranslateServices.RemoveAll(item => TranslateSession.IsRetired(item.Kind));
+                _settings.TranslateCollapsedServices?.RemoveAll(removed.Contains);
+                Save();
+            }
+        }
     }
 
     public static TranslateServiceStore Start(Settings settings)
@@ -175,6 +129,7 @@ internal sealed class TranslateServiceStore
     /// <summary>同步落地：整份换掉服务列表（密钥不在列表里，凭据管理器的键不动）。</summary>
     public void ReplaceServices(List<TranslateServiceConfig> services)
     {
+        services.RemoveAll(item => TranslateSession.IsRetired(item.Kind));
         _settings.TranslateServices = services;
         Save();
     }
@@ -195,16 +150,26 @@ internal sealed class TranslateServiceStore
         },
     };
 
-    public TranslateServiceConfig AddBuiltin(string kind)
+    /// <summary>菜单添加和「换一个免费服务」共用。添加和开启一起保存，避免在中间状态重建界面。</summary>
+    public TranslateServiceConfig EnableBuiltin(string kind)
     {
-        var existing = Find(kind);
-        if (existing is not null)
+        if (!TranslateSession.Builtins.Contains(kind))
         {
-            return existing;
+            throw new ArgumentOutOfRangeException(nameof(kind));
         }
 
-        var service = Builtin(kind);
-        Services.Add(service);
+        var service = Find(kind);
+        if (service is null)
+        {
+            service = Builtin(kind);
+            Services.Add(service);
+        }
+        else if (service.Enabled)
+        {
+            return service;
+        }
+
+        service.Enabled = true;
         Save();
         return service;
     }
@@ -234,19 +199,28 @@ internal sealed class TranslateServiceStore
         Save();
     }
 
-    /// <summary>还没加的内置服务（11 个都能加回来，B11；顺序同 mac TranslateService.builtins）。</summary>
-    public IReadOnlyList<string> MissingBuiltins
-        => TranslateKinds.All.Where(kind => TranslateKinds.IsBuiltin(kind) && Find(kind) is null).ToList();
+    public IEnumerable<string> MissingBuiltins
+        => TranslateSession.Builtins.Where(kind => Find(kind) is null);
 
-    public string? Secret(TranslateServiceConfig service, string? field = null)
+    public string? Secret(TranslateServiceConfig service)
     {
-        var value = Credentials.Get(Credentials.Target($"{service.Id}.{field ?? TranslateKinds.SecretField(service.Kind)}"));
+        if (TranslateKinds.SecretField(service.Kind) is not { } field)
+        {
+            return null;
+        }
+
+        var value = Credentials.Get(Credentials.Target($"{service.Id}.{field}"));
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
-    public void SetSecret(TranslateServiceConfig service, string? value, string? field = null)
+    public void SetSecret(TranslateServiceConfig service, string? value)
     {
-        var target = Credentials.Target($"{service.Id}.{field ?? TranslateKinds.SecretField(service.Kind)}");
+        if (TranslateKinds.SecretField(service.Kind) is not { } field)
+        {
+            return;
+        }
+
+        var target = Credentials.Target($"{service.Id}.{field}");
         if (value is null)
         {
             Credentials.Delete(target);
@@ -258,17 +232,16 @@ internal sealed class TranslateServiceStore
     }
 
     /// <summary>编译进程序集的内置智谱 key（Secrets.props 的 KittyBuiltinZhipuKey）；没有就是 null。</summary>
-    public static string? BuiltinZhipuKey
+    public static string? BuiltinZhipuKey { get; } = ReadBuiltinZhipuKey();
+
+    private static string? ReadBuiltinZhipuKey()
     {
-        get
-        {
-            var value = typeof(TranslateServiceStore).Assembly
-                .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
-                .OfType<System.Reflection.AssemblyMetadataAttribute>()
-                .FirstOrDefault(attribute => attribute.Key == "KittyBuiltinZhipuKey")
-                ?.Value;
-            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-        }
+        var value = typeof(TranslateServiceStore).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "KittyBuiltinZhipuKey")
+            ?.Value;
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     public bool HasAnyUsableService => Enabled.Any(service => TranslateKinds.IsRunnable(service.Kind)
@@ -381,16 +354,9 @@ internal sealed class TranslateServiceStore
         CancellationToken cancellationToken) => service.Kind switch
     {
         TranslateKinds.Zhipu => ZhipuProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Google => GoogleProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.DeepL => DeepLProvider.StreamAsync(service, request, cancellationToken),
         TranslateKinds.Microsoft => MicrosoftProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Baidu => BaiduProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Youdao => YoudaoProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Volcengine => VolcengineProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Tencent => TencentProvider.StreamAsync(service, request, cancellationToken),
         TranslateKinds.YoudaoDict => YoudaoDictProvider.StreamAsync(service, request, cancellationToken),
         TranslateKinds.Bilibili => BiliIndexProvider.StreamAsync(service, request, cancellationToken),
-        TranslateKinds.Aliyun => AliyunProvider.StreamAsync(service, request, cancellationToken),
         TranslateKinds.Ai => AiServiceProvider.StreamAsync(service, request, cancellationToken),
         _ => Unsupported(service),
     };

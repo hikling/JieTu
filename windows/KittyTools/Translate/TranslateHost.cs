@@ -9,6 +9,19 @@ namespace KittyTools;
 
 internal static class TranslateHost
 {
+    private static void CopyOverlayTranslation(string text)
+    {
+        if (!ClipboardWriter.WriteText(text))
+        {
+            NoticeHost.Show(T("没能复制"), T("剪贴板被别的程序占着"), NoticeTone.Error);
+            return;
+        }
+
+        ClipboardService.Instance?.MarkOwnWrite();
+        ClipboardService.Instance?.Store.RecordOwnText(text);
+        NoticeHost.Show(T("已复制译文"), string.Empty, NoticeTone.Normal);
+    }
+
     private static readonly CopyTwice Twice = new();
     private static TranslateWindow? _window;
     private static bool _copyTranslateHooked;
@@ -22,9 +35,6 @@ internal static class TranslateHost
 
     /// <summary>浮窗上的「增量翻译」亮着（PLAN-v60 §1）。</summary>
     public static bool IsIncremental => _window?.IsIncremental == true;
-
-    /// <summary>UI 截图自检用；正常入口不碰。</summary>
-    public static Microsoft.UI.Xaml.Window? WindowForProbe => _window;
 
     /// <summary>正在「备份剪贴板 → Ctrl+C → 还原」取词：忙时忽略重复热键，截图也让路（第二版 §2 第 4 条）。</summary>
     public static bool IsSelectionBusy => _selectionBusy;
@@ -224,9 +234,17 @@ internal static class TranslateHost
                 await Task.Delay(100);
             }
 
+            // 钉图没有遮罩上的译文卡。只在用户点按时拷贝，回调只保留文字，不持有整张截图。
+            var actions = new List<NoticeAction>();
+            if (outcome.Leftovers.Count > 0 && outcome.Translation.Length > 0)
+            {
+                var text = outcome.Translation;
+                actions.Add(new NoticeAction(T("复制完整译文"), () => CopyOverlayTranslation(text)));
+            }
+
             if (outcome.Image is not { } image)
             {
-                NoticeHost.Show(T("没盖回去"), T("{0} 段都放不下", outcome.Leftovers.Count), NoticeTone.Warning);
+                NoticeHost.Show(T("没盖回去"), T("{0} 段都放不下", outcome.Leftovers.Count), NoticeTone.Warning, actions.ToArray());
                 return;
             }
 
@@ -237,7 +255,6 @@ internal static class TranslateHost
             }
 
             PinHost.Show(png, shot.Bounds);
-            // 放不下的段没盖上：截图页里列在译文卡片上，钉图没有那张卡，只说一声
             var detail = outcome.Leftovers.Count == 0 ? T("钉在框选的原处") : T("有 {0} 段放不下，没盖上", outcome.Leftovers.Count);
             var settings = SettingsService.Current;
             var always = new NoticeAction(T("以后都这样"), () =>
@@ -245,8 +262,12 @@ internal static class TranslateHost
                 settings.TranslateScreenshotOverlay = true;
                 SettingsService.Save();
             });
-            NoticeHost.Show(T("已盖回原图"), detail, NoticeTone.Normal,
-                settings.TranslateScreenshotOverlay ? Array.Empty<NoticeAction>() : new[] { always });
+            if (!settings.TranslateScreenshotOverlay)
+            {
+                actions.Add(always);
+            }
+
+            NoticeHost.Show(T("已盖回原图"), detail, NoticeTone.Normal, actions.ToArray());
         }
         // 没成的原因照 mac overlayTranslate 的说法（每种只说一次）：没识别到字（警告 + 怎么办）、合成失败、翻译失败（带原因）
         catch (ScreenshotTranslator.Failure failure)

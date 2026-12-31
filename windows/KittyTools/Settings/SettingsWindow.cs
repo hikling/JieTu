@@ -135,8 +135,8 @@ internal sealed partial class SettingsWindow : Window
         ["translate"] = new[]
         {
             "语言", "第一语言", "第二语言", "字号", "换行", "自动复制", "复制即译", "历史", "导出", "CSV", "Anki", "位置", "浮窗位置",
-            "鼠标", "清空", "服务", "密钥", "查词", "词典", "单词", "音标", "例句", "生词本", "收藏", "智谱", "OpenAI", "Anthropic",
-            "DeepL", "Google", "百度", "有道", "微软", "火山", "腾讯", "AI", "模型", "按键", "速查",
+            "鼠标", "清空", "服务", "密钥", "查词", "词典", "单词", "音标", "例句", "生词本", "收藏", "智谱", "OpenAI", "DeepSeek",
+            "API", "有道", "微软", "AI", "模型", "按键", "速查",
             "面板大小", "恢复默认大小", "朗读", "真人发音", "发音", "美音", "英音", "有道词典", "截图翻译", "盖回", "原位",
             "哔哩哔哩", "Index", "增量翻译", "附加请求参数",
         },
@@ -2634,6 +2634,12 @@ internal sealed partial class SettingsWindow : Window
                 settings.ScreenshotHoverWindow = value;
                 SettingsService.Save();
             }, T("开启时鼠标移到窗口上会自动高亮该窗口，单击即可截整窗；关闭后只通过拖动手动框选。")));
+        Anchor("screenshot.snapEdges", AddToggle(T("边缘吸附"), T("拖动选框或调整大小时，靠近窗口和屏幕边缘自动对齐"),
+            settings.ScreenshotSnapEdges, value =>
+            {
+                settings.ScreenshotSnapEdges = value;
+                SettingsService.Save();
+            }, T("吸附时显示参考虚线。关闭后选框自由跟随鼠标，仍可按住 Ctrl 显示十字准线。")));
         // 悬停时识别（PLAN-v28 X7：窗口里的元素、也认网页里的元素两个开关合成一个下拉，键不变、只写变了的那个）
         Anchor("screenshot.elements", AddCombo(T("悬停时识别"), T("停在侧栏、按钮上就框出那一块"), ElementChoice.Titles,
             ElementChoice.Index(settings.ScreenshotFindsElements, settings.ScreenshotFindsWebElements),

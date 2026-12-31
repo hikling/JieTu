@@ -37,6 +37,11 @@ internal sealed partial class SelectionOverlayWindow
     private Border _sizeInner = null!;
     private bool _sizeEditing;
     private bool _sizeInteractive;
+    private double _displayedWidth = -1;
+    private double _displayedHeight = -1;
+    private string? _displayedRatio;
+    private bool? _displayedChip;
+    private readonly List<RectD> _sizeObstacles = new(5);
 
     /// <summary>工具栏在选区哪一侧（样式托盘跟着翻）、是不是正在让位（拖动 / 缩放 / 平移选区时淡出）。</summary>
     private ToolbarSide _toolbarSide;
@@ -349,22 +354,42 @@ internal sealed partial class SelectionOverlayWindow
         }
 
         var selection = hovered ?? _session.Selection;
-        _widthText.Text = Math.Round(selection.Width).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _heightText.Text = Math.Round(selection.Height).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        // 读屏念「宽（像素） 1200」：钮的名字会盖掉里面的字，数字写进去
-        AutomationProperties.SetName(_widthLabel, T("宽（像素）") + " " + _widthText.Text);
-        AutomationProperties.SetName(_heightLabel, T("高（像素）") + " " + _heightText.Text);
-        // 比例钮：没锁时一块淡底，锁着是强调色 0.9 + 压在上面的字色（mac SizeField.show）
+        var width = Math.Round(selection.Width);
+        var height = Math.Round(selection.Height);
+        if (_displayedWidth != width)
+        {
+            _displayedWidth = width;
+            _widthText.Text = width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            AutomationProperties.SetName(_widthLabel, T("宽（像素）") + " " + _widthText.Text);
+        }
+
+        if (_displayedHeight != height)
+        {
+            _displayedHeight = height;
+            _heightText.Text = height.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            AutomationProperties.SetName(_heightLabel, T("高（像素）") + " " + _heightText.Text);
+        }
+
         var ratio = SelectionChrome.RatioTitle(_session.LockedRatio);
-        var locked = _session.LockedRatio is not null;
-        _ratioText.Text = ratio;
-        _ratioText.Foreground = _ratioChevron.Foreground = new SolidColorBrush(locked ? OnShotAccent : Theme.Shot.HudLabel);
-        _ratioButton.Background = new SolidColorBrush(locked ? Theme.Argb(230, Accent.R, Accent.G, Accent.B) : Theme.Shot.ChipFill);
-        AutomationProperties.SetName(_ratioButton, T("比例：{0}", ratio));
+        if (_displayedRatio != ratio)
+        {
+            _displayedRatio = ratio;
+            var locked = _session.LockedRatio is not null;
+            _ratioText.Text = ratio;
+            _ratioText.Foreground = _ratioChevron.Foreground = new SolidColorBrush(locked ? OnShotAccent : Theme.Shot.HudLabel);
+            _ratioButton.Background = new SolidColorBrush(locked ? Theme.Argb(230, Accent.R, Accent.G, Accent.B) : Theme.Shot.ChipFill);
+            AutomationProperties.SetName(_ratioButton, T("比例：{0}", ratio));
+        }
+
         Windows.Foundation.Size Fit(bool chip)
         {
-            _ratioButton.Visibility = chip ? Visibility.Visible : Visibility.Collapsed;
-            _sizeInner.Padding = new Thickness(7, 0, chip ? 3 : 7, 0);
+            if (_displayedChip != chip)
+            {
+                _displayedChip = chip;
+                _ratioButton.Visibility = chip ? Visibility.Visible : Visibility.Collapsed;
+                _sizeInner.Padding = new Thickness(7, 0, chip ? 3 : 7, 0);
+            }
+
             _sizeCapsule.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             return _sizeCapsule.DesiredSize;
         }
@@ -373,7 +398,8 @@ internal sealed partial class SelectionOverlayWindow
         var size = Fit(adjusting && !_sizeEditing);
         var screenWidth = _screen.Width / _scale;
         var screenHeight = _screen.Height / _scale;
-        var avoid = new List<RectD>();
+        var avoid = _sizeObstacles;
+        avoid.Clear();
         if (HintShows)
         {
             avoid.Add(_hint!.Frame);
@@ -421,8 +447,16 @@ internal sealed partial class SelectionOverlayWindow
             }
         }
 
-        Canvas.SetLeft(_sizeCapsule, x);
-        Canvas.SetTop(_sizeCapsule, y);
+        if (Canvas.GetLeft(_sizeCapsule) != x)
+        {
+            Canvas.SetLeft(_sizeCapsule, x);
+        }
+
+        if (Canvas.GetTop(_sizeCapsule) != y)
+        {
+            Canvas.SetTop(_sizeCapsule, y);
+        }
+
         // 影子在画布上（DrawBarShadows）：挪了、变宽了就重画
         var frame = new RectD(x, y, _sizeCapsule.DesiredSize.Width, _sizeCapsule.DesiredSize.Height);
         if (frame != _sizeFrame)
@@ -472,8 +506,26 @@ internal sealed partial class SelectionOverlayWindow
         }
 
         var yielding = _drag is DragKind.Draw or DragKind.Resize or DragKind.Move;
+        if (yielding)
+        {
+            // 拖动中只需让位一次，松手后才需要重新测量、定位工具栏和托盘。
+            if (!_toolbarYielding)
+            {
+                _toolbarYielding = true;
+                _toolbarPending = false;
+                _toolbarTimer?.Stop();
+                _toolbar.IsHitTestVisible = false;
+                _styleTray.IsHitTestVisible = false;
+                Motion.Fade(_toolbar, 0f, BarFadeSeconds);
+                Motion.Fade(_styleTray, 0f, BarFadeSeconds);
+            }
+
+            UpdateSizeCapsule();
+            return;
+        }
+
         // 本来藏着的（第一次框选、刚切过来）在让位和等长出来期间接着藏：先露出来再淡出会闪一下
-        if (_toolbar.Visibility != Visibility.Visible && !(yielding || _toolbarYielding || _toolbarPending))
+        if (_toolbar.Visibility != Visibility.Visible && !_toolbarYielding && !_toolbarPending)
         {
             _toolbar.Visibility = Visibility.Visible;
             Motion.Unfade(_toolbar);
@@ -494,17 +546,7 @@ internal sealed partial class SelectionOverlayWindow
         Canvas.SetLeft(_toolbar, x);
         Canvas.SetTop(_toolbar, y);
 
-        if (yielding && !_toolbarYielding)
-        {
-            _toolbarYielding = true;
-            _toolbarPending = false;
-            _toolbarTimer?.Stop();
-            _toolbar.IsHitTestVisible = false;
-            _styleTray.IsHitTestVisible = false;
-            Motion.Fade(_toolbar, 0f, BarFadeSeconds);
-            Motion.Fade(_styleTray, 0f, BarFadeSeconds);
-        }
-        else if (!yielding && _toolbarYielding)
+        if (_toolbarYielding)
         {
             _toolbarYielding = false;
             _toolbarPending = true;
@@ -867,30 +909,6 @@ internal sealed partial class SelectionOverlayWindow
         var back = key is null ? T("工具栏已隐藏") : T("按 {0} 显示工具栏", key);
         Flash(back, 1500);
         Announce(back);
-    }
-
-    /// <summary>
-    /// --ui-snapshots（第 5e 批）。step 0：清掉标注、选矩形工具（底块停在它上面）、比例锁 16:9、点开宽度输入；
-    /// step 1：收起输入、切到录屏（录屏功能默认关着也切，看录制条）。只在合成的冻结帧上用。
-    /// </summary>
-    internal void ShowProbeChrome(int step)
-    {
-        if (step == 0)
-        {
-            CommitText();
-            _document.Reset();
-            SelectTool(AnnotationKind.Rectangle);
-            _session.LockedRatio = 16.0 / 9;
-            _session.SetSelection(
-                _screen, RegionMath.ApplyingRatio(16.0 / 9, _session.Selection, new RectD(0, 0, _screen.Width, _screen.Height)));
-            BeginSizeEditing(height: false);
-            return;
-        }
-
-        EndSizeEditing(commit: false);
-        SelectTool(null);
-        _session.LockedRatio = null;
-        _session.SwitchToRecording(force: true);
     }
 
     /// <summary>读屏播报（U10）：换工具、切到录屏、比例、尺寸。</summary>

@@ -319,19 +319,6 @@ internal sealed partial class SelectionOverlayWindow
         Log.Info($"screenshot.shot-key-rebound {entry.Id}");
     }
 
-    /// <summary>截图自检：照右键菜单那条路开始等某个钮的新键（null = 停）。</summary>
-    internal void ShowProbeRebind(string? shotId)
-    {
-        if (shotId is null)
-        {
-            StopRebind();
-        }
-        else if (ShotKeys.Find(shotId) is { } entry && _shotButtons.TryGetValue(shotId, out var target))
-        {
-            BeginRebind(entry, target.Button);
-        }
-    }
-
     /// <summary>
     /// 截图时的一个键对应的动作；这时用不上返回 false，键不算处理过。录屏、识字、截图翻译只认上次区域和取色：出图、工具、撤销、切到录屏都是
     /// 截图的；截图还没选区时这些键吃掉、不做事（mac perform）。

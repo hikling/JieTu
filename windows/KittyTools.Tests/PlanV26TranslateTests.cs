@@ -66,22 +66,6 @@ public sealed class PlanV26TranslateTests
     }
 
     [TestMethod]
-    public void ProviderCodes()
-    {
-        // 百度用自己的三字母码，挪威语在百度 / 有道 / Google / 火山 / 腾讯叫 no、在微软 / DeepL 叫 nb（同 mac ProviderSigningTests）
-        Assert.AreEqual("vie", TranslateSigning.BaiduCode("vi"));
-        Assert.AreEqual("ara", TranslateSigning.BaiduCode("ar"));
-        Assert.AreEqual("nor", TranslateSigning.BaiduCode("nb"));
-        Assert.AreEqual("th", TranslateSigning.BaiduCode("th"));
-        Assert.AreEqual("heb", TranslateSigning.BaiduCode("he"));
-        Assert.AreEqual("may", TranslateSigning.BaiduCode("ms"));
-        Assert.AreEqual("no", TranslateSigning.YoudaoCode("nb"));
-        Assert.AreEqual("no", TranslateSigning.VolcengineCode("nb"));
-        Assert.AreEqual("no", TranslateSigning.TencentCode("nb"));
-        Assert.AreEqual("vi", TranslateSigning.TencentCode("vi"));
-    }
-
-    [TestMethod]
     public void ThaiIsNeverAWord()
     {
         Assert.IsFalse(WordLookup.IsWord("สวัสดี"));

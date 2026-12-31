@@ -10,38 +10,57 @@ public sealed class InPlaceOriginal
     /// <summary>冻结帧里现在贴着译文。</summary>
     public bool HasTranslation => _kept is not null;
 
+    private IReadOnlyList<OverlaySegment>? _visionLayout;
+
+    /// <summary>只复用同一原图的原文框。译文、拟合后的字号、像素结果都不会作为下次测量的输入。</summary>
+    public IReadOnlyList<OverlaySegment>? VisionLayoutFor(RectD selection)
+        => OriginalFor(selection) is not null ? _visionLayout : null;
+
     /// <summary>这个选区要翻的原图：同一个选区翻过一次，就是记着的那张（冻结帧里那块已经是译文了）；否则 null（照冻结帧裁）。</summary>
     public byte[]? OriginalFor(RectD selection)
         => _kept is { } kept && kept.Selection == selection ? kept.Pixels : null;
 
     /// <summary>翻完、要贴之前：记下原图（同一个选区再翻留最早那张）。</summary>
-    public void Remember(RectD selection, int left, int top, int width, int height, byte[] original)
+    public void Remember(RectD selection, int left, int top, int width, int height, byte[] original,
+        IReadOnlyList<OverlaySegment>? visionLayout = null)
     {
         if (_kept is { } kept && kept.Selection == selection)
         {
+            _visionLayout ??= visionLayout;
             return;
         }
 
         _kept = (selection, left, top, width, height, original);
+        _visionLayout = visionLayout;
     }
 
     /// <summary>
     /// 选区变了（current = null：没有选区，或选区不在这块屏上）：贴着译文的话把原图贴回 frame，返回 true（调用方重建位图、提示一句）。
     /// </summary>
     public bool RestoreIfChanged(RectD? current, byte[] frame, int frameWidth)
+        => RestoreIfChanged(current, frame, frameWidth, out _);
+
+    /// <summary>同时交回原始选区像素，供显示层只刷新这块区域。</summary>
+    public bool RestoreIfChanged(RectD? current, byte[] frame, int frameWidth, out byte[]? restored)
     {
+        restored = null;
         if (_kept is not { } kept || current == kept.Selection)
         {
             return false;
         }
 
-        _kept = null;
+        restored = kept.Pixels;
+        Clear();
         Paste(frame, frameWidth, kept.Pixels, kept.Left, kept.Top, kept.Width, kept.Height);
         return true;
     }
 
     /// <summary>忘掉（冻结帧整个换了：截图会话结束）。</summary>
-    public void Clear() => _kept = null;
+    public void Clear()
+    {
+        _kept = null;
+        _visionLayout = null;
+    }
 
     /// <summary>把 width × height 的一块贴到 frame 的 (left, top)。</summary>
     public static void Paste(byte[] frame, int frameWidth, byte[] patch, int left, int top, int width, int height)

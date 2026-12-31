@@ -53,7 +53,7 @@ internal sealed partial class ClipGridView : Grid
         };
         Children.Add(_scroll);
         _scroll.ViewChanged += (_, _) => Realize();
-        SizeChanged += (_, _) => Realize(rebindAll: true);
+        SizeChanged += (_, _) => Realize();
     }
 
     public event Action<int, VirtualKeyModifiers>? ItemTapped;
@@ -83,7 +83,6 @@ internal sealed partial class ClipGridView : Grid
         _context = context;
         _checked = checkedIds;
         _selected = selected;
-        UpdateCanvasSize();
         Realize(rebindAll: true);
     }
 
@@ -162,14 +161,7 @@ internal sealed partial class ClipGridView : Grid
 
     private double ViewportHeight => _scroll.ViewportHeight > 0 ? _scroll.ViewportHeight : ActualHeight > 0 ? ActualHeight : 380;
 
-    private double CardWidth => Math.Max(200, Math.Floor((ViewportWidth - Inset * 2 - Gap) / Columns));
-
-    private void UpdateCanvasSize()
-    {
-        var rows = (_items.Count + Columns - 1) / Columns;
-        _canvas.Width = ViewportWidth;
-        _canvas.Height = rows <= 0 ? 0 : Inset * 2 + rows * CardHeight + (rows - 1) * Gap;
-    }
+    private (int Start, int End, double Width) _visibleRange = (-1, -1, 0);
 
     private void Recycle(BentoCard card)
     {
@@ -185,18 +177,28 @@ internal sealed partial class ClipGridView : Grid
         }
     }
 
+    /// <summary>面板收起并空闲后才放掉复用池中的卡片和缩略图，不动仍然可见的卡片。</summary>
+    public void ReleaseIdlePool()
+    {
+        while (_pool.TryPop(out var card))
+        {
+            _canvas.Children.Remove(card);
+        }
+    }
+
     private void Realize(bool rebindAll = false, double? topOffset = null)
     {
-        UpdateCanvasSize();
-        if (_items.Count == 0)
+        var viewportWidth = ViewportWidth;
+        var rows = (_items.Count + Columns - 1) / Columns;
+        var height = rows == 0 ? 0 : Inset * 2 + rows * CardHeight + (rows - 1) * Gap;
+        if (_canvas.Width != viewportWidth)
         {
-            foreach (var old in _realized.Values)
-            {
-                Recycle(old);
-            }
+            _canvas.Width = viewportWidth;
+        }
 
-            _realized.Clear();
-            return;
+        if (_canvas.Height != height)
+        {
+            _canvas.Height = height;
         }
 
         var top = topOffset ?? _scroll.VerticalOffset;
@@ -206,13 +208,23 @@ internal sealed partial class ClipGridView : Grid
         var start = Math.Clamp(firstRow * Columns, 0, _items.Count);
         var end = Math.Clamp((lastRow + 1) * Columns, start, _items.Count);
 
-        foreach (var idx in _realized.Keys.Where(i => i < start || i >= end).ToList())
+        var width = Math.Max(200, Math.Floor((viewportWidth - Inset * 2 - Gap) / Columns));
+
+        // 同一批可见卡片内的滚动只移动画布。数据改变时即使索引相同也要重新绑定。
+        if (!rebindAll && _visibleRange == (start, end, width))
         {
-            Recycle(_realized[idx]);
-            _realized.Remove(idx);
+            return;
         }
 
-        var width = CardWidth;
+        _visibleRange = (start, end, width);
+        foreach (var index in _realized.Keys)
+        {
+            if ((index < start || index >= end) && _realized.Remove(index, out var old))
+            {
+                Recycle(old);
+            }
+        }
+
         for (var index = start; index < end; index++)
         {
             var entry = _items[index];
@@ -231,8 +243,10 @@ internal sealed partial class ClipGridView : Grid
                     existing.Bind(entry, index, _context, isChecked, isSelected);
                 }
 
-                Canvas.SetLeft(existing, x);
-                Canvas.SetTop(existing, y);
+                if (Canvas.GetLeft(existing) != x)
+                {
+                    Canvas.SetLeft(existing, x);
+                }
                 continue;
             }
 
@@ -304,8 +318,8 @@ internal sealed partial class ClipGridView : Grid
         private readonly TextBlock _metaLeft;
         private readonly TextBlock _metaRight;
 
-        private long _boundId = -1;
-        private string _boundQuery = "\0";
+        private ClipPreviewKey? _boundBody;
+        private (string? Path, double Scale)? _iconKey;
         private long _iconToken;
         private bool _selected;
         private bool _hovered;
@@ -470,6 +484,33 @@ internal sealed partial class ClipGridView : Grid
 
             _symbol.Glyph = ClipCardView.SemanticGlyph(entry, form);
             _symbol.Foreground = Theme.SecondaryText();
+            if (_iconKey != (entry.SourceExe, context.Scale))
+            {
+                _iconKey = (entry.SourceExe, context.Scale);
+                UpdateSourceIcon(entry, context.Scale);
+            }
+
+            var key = ClipPreviewKey.For(entry, context.Query, context.Scale, dark);
+            if (_boundBody != key)
+            {
+                _boundBody = key;
+                _bodyHost.Children.Clear();
+                _bodyHost.Children.Add(BuildBentoBody(entry, form, context, dark));
+            }
+
+            _metaLeft.Text = ClipCardView.FooterDetail(entry);
+            _metaLeft.Foreground = Theme.TertiaryText();
+            _metaRight.Text = ClipRowView.Relative(entry.CopiedAt);
+            _metaRight.Foreground = Theme.TertiaryText();
+
+            SetKeyHint(context.ShowsKeyHints);
+            SetChecked(isChecked);
+            SetSelected(selected);
+            AutomationProperties.SetName(this, $"{_headTitle.Text}，{_metaLeft.Text}，{_metaRight.Text}");
+        }
+
+        private void UpdateSourceIcon(ClipEntry entry, double scale)
+        {
             _symbol.Visibility = Visibility.Visible;
             _appIcon.Visibility = Visibility.Collapsed;
             _appIcon.Source = null;
@@ -489,29 +530,11 @@ internal sealed partial class ClipGridView : Grid
                     _symbol.Visibility = Visibility.Collapsed;
                 }
 
-                if (ClipIcons.AppIcon(entry.SourceExe!, context.Scale, 16, ShowIcon) is { } cached)
+                if (ClipIcons.AppIcon(entry.SourceExe!, scale, 16, ShowIcon) is { } cached)
                 {
                     ShowIcon(cached);
                 }
             }
-
-            if (_boundId != entry.Id || _boundQuery != context.Query)
-            {
-                _boundId = entry.Id;
-                _boundQuery = context.Query;
-                _bodyHost.Children.Clear();
-                _bodyHost.Children.Add(BuildBentoBody(entry, form, context, dark));
-            }
-
-            _metaLeft.Text = ClipCardView.FooterDetail(entry);
-            _metaLeft.Foreground = Theme.TertiaryText();
-            _metaRight.Text = ClipRowView.Relative(entry.CopiedAt);
-            _metaRight.Foreground = Theme.TertiaryText();
-
-            SetKeyHint(context.ShowsKeyHints);
-            SetChecked(isChecked);
-            SetSelected(selected);
-            AutomationProperties.SetName(this, $"{_headTitle.Text}，{_metaLeft.Text}，{_metaRight.Text}");
         }
 
         public void SetSelected(bool selected)

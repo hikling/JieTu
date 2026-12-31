@@ -1,5 +1,6 @@
 // REVIEW R26 §2：`275ea952` 修的那几处「会删到每一台」的问题，每一处一个用例。编出去 / 落回来走 Core 的四类规则，
 // 一轮走 Core 的 SyncRunner（临时同步文件夹），不再只测引擎加手写的值。
+using KittyTools.Core;
 using KittyTools.Core.Sync;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -235,13 +236,13 @@ public sealed class SyncSourceTests
     {
         foreach (var value in new[]
                  {
-                     "{\"id\":\"google\",\"isEnabled\":true,\"kind\":\"google\",\"name\":\"Google 翻译\"}",
-                     "{\"id\":\"google\",\"isEnabled\":false,\"kind\":\"google\",\"name\":\"Google 翻译\"}",
+                     "{\"id\":\"microsoft\",\"isEnabled\":true,\"kind\":\"microsoft\",\"name\":\"微软翻译\"}",
+                     "{\"id\":\"microsoft\",\"isEnabled\":false,\"kind\":\"microsoft\",\"name\":\"微软翻译\"}",
                      // 空串照写（写成空串的那台不会被当成「这一版读不懂」）。
                      "{\"baseURL\":\"\",\"id\":\"ai:1a2b3c4d\",\"isEnabled\":false,\"kind\":\"ai\",\"model\":\"\",\"name\":\"AI\"}",
                  })
         {
-            var id = value.Contains("google") ? "google" : "ai:1a2b3c4d";
+            var id = value.Contains("microsoft") ? "microsoft" : "ai:1a2b3c4d";
             var plan = ServiceSync.Plan(
                 new Dictionary<string, string?> { [id] = value }, new List<SyncService>(), out var failure);
             Assert.IsNull(failure, value);
@@ -332,8 +333,18 @@ public sealed class SyncSourceTests
                         new Dictionary<string, string?> { [serviceId] = json },
                         new List<SyncService>(), out var failure);
                     Assert.IsNull(failure, json);
-                    var encoded = ServiceSync.Values(plan!.Services)[serviceId];
-                    Assert.AreEqual(json, encoded, encoded);
+                    var values = ServiceSync.Values(plan!.Services);
+                    if (TranslateSession.IsRetired(serviceDocument.RootElement.GetProperty("kind").GetString()))
+                    {
+                        // 旧样本仍须可解码，但不能让已退役的配置通过同步重新出现。
+                        Assert.AreEqual(0, plan.Services.Count);
+                        Assert.IsFalse(values.ContainsKey(serviceId));
+                        Assert.AreEqual(SyncEngine.OrderValue(Array.Empty<string>()), values[SyncEngine.OrderID]);
+                    }
+                    else
+                    {
+                        Assert.AreEqual(json, values[serviceId], json);
+                    }
                     checkedCount++;
                     break;
                 }

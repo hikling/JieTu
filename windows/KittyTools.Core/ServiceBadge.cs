@@ -17,15 +17,9 @@ public static class ServiceBadge
         return kind switch
         {
             "zhipu" => 0x3D5AFE,
-            "baidu" => 0x2932E1,
-            "youdao" or "youdaoDict" => 0xE1251B,
-            "google" => 0x4285F4,
-            "deepl" => 0x0F2B46,
+            "youdaoDict" => 0xE1251B,
             "microsoft" => 0x0078D4,
-            "volcengine" => 0x1664FF,
-            "tencent" => 0x0052D9,
             "bilibili" => 0x00A1D6,
-            "aliyun" => 0xFF6A00,
             "apple" => 0x5E5CE6,
             "ai" when protocol == "anthropic" => 0xD97757,
             "ai" when protocol == "azure" => 0x0078D4,
@@ -60,10 +54,9 @@ public static class ServiceBadge
     {
         if (kind != "ai")
         {
-            // 有道词典和有道翻译是同一个牌子（mac）；系统翻译没有 logo，用色块
             return kind switch
             {
-                "zhipu" or "baidu" or "youdao" or "google" or "deepl" or "microsoft" or "volcengine" or "tencent" => kind,
+                "zhipu" or "microsoft" => kind,
                 "youdaoDict" => "youdao",
                 _ => null,
             };
@@ -83,5 +76,5 @@ public static class ServiceBadge
 
     /// <summary>自带底色的满版 logo 直接裁圆角；其余只有图形，垫白底、四周留 14%（mac fullBleed）。</summary>
     public static bool IsFullBleed(string logo)
-        => logo is "zhipu" or "baidu" or "youdao" or "anthropic" or "kimi" or "openrouter" or "grok" or "minimax";
+        => logo is "zhipu" or "youdao" or "anthropic" or "kimi" or "openrouter" or "grok" or "minimax";
 }

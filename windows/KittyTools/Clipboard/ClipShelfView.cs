@@ -81,7 +81,6 @@ internal sealed partial class ClipShelfView : Grid
         _checked = checkedIds;
         _selected = selected;
 
-        _canvas.Width = Math.Max(ClipShelfLayout.ContentWidth(items.Count, topped), ViewportWidth);
         var showsDivider = topped > 0 && topped < items.Count;
         _divider.Visibility = showsDivider ? Visibility.Visible : Visibility.Collapsed;
         if (showsDivider)
@@ -165,15 +164,40 @@ internal sealed partial class ClipShelfView : Grid
         }
     }
 
+    private (int Start, int End) _visibleRange = (-1, -1);
+
+    /// <summary>面板收起并空闲后才放掉复用池中的卡片和缩略图，不动仍然可见的卡片。</summary>
+    public void ReleaseIdlePool()
+    {
+        while (_pool.TryPop(out var card))
+        {
+            _canvas.Children.Remove(card);
+        }
+    }
+
     private void Realize(bool force = false, double? offset = null, bool rebindAll = false)
     {
         var left = offset ?? _scroll.HorizontalOffset;
-        _canvas.Width = Math.Max(ClipShelfLayout.ContentWidth(_items.Count, _topped), ViewportWidth);
-        var (start, end) = ClipShelfLayout.Range(ClipShelfLayout.BandOf(left), ViewportWidth, _items.Count);
-        foreach (var index in _realized.Keys.Where(index => index < start || index >= end).ToList())
+        var viewport = ViewportWidth;
+        var width = Math.Max(ClipShelfLayout.ContentWidth(_items.Count, _topped), viewport);
+        if (_canvas.Width != width)
         {
-            RecycleCard(_realized[index]);
-            _realized.Remove(index);
+            _canvas.Width = width;
+        }
+
+        var (start, end) = ClipShelfLayout.Range(ClipShelfLayout.BandOf(left), viewport, _items.Count);
+        if (!force && !rebindAll && _visibleRange == (start, end))
+        {
+            return;
+        }
+
+        _visibleRange = (start, end);
+        foreach (var index in _realized.Keys)
+        {
+            if ((index < start || index >= end) && _realized.Remove(index, out var old))
+            {
+                RecycleCard(old);
+            }
         }
 
         for (var index = start; index < end; index++)

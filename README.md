@@ -2,23 +2,23 @@
 
 轻量、克制、原生编译的 Windows 桌面效率工具 —— 专注 **截图 / OCR、剪贴板、翻译、录屏录音** 四项高频能力，零广告、无臃肿插件、免管理员权限一键安装。
 
-> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 直接下载单文件安装程序 `JieTu-1.3.0-windows-x64-setup.exe`（安装后支持在「设置 › 关于」一键自动检查与静默升级）。
+> **下载最新版本**：前往 [Releases](https://github.com/hikling/JieTu/releases/latest) 下载最新发布的 Windows x64 安装程序（安装后支持在「设置 › 关于」一键自动检查与静默升级）。
 
 ---
 
 ## 核心特性
 
 - **截图 / OCR 识字**
-  - 区域框选、窗口智能框选（支持在「设置 › 截图」自由关闭自动框出窗口，纯手动拖框）
+  - 默认支持悬停选窗、单击截整窗。手动拖框和调整大小时不吸附、不显示参考虚线。可在「设置 › 截图 › 框选与截取」单独开启「边缘吸附」，按住 Ctrl 可临时显示十字准线。
   - 截图标注（箭头、框选、文字、马赛克、序号）、长截图、桌面钉图（Pin）与离线文字识别（OCR）
   - 支持「不显示缩略图」与「关闭动态效果」，截完即存无飞入干扰动画
 - **剪贴板历史**
   - 文本、图片与富文本历史记录，支持即时模糊搜索、快捷键粘贴、钉选置顶与粘贴队列
   - 后台图片 OCR 自动节流，截图或录屏期间自动暂停让路，低内存占用
-- **划词 & 截图翻译（纯 AI 语种识别 + 原位盖图）**
-  - 启用 AI 服务时彻底跳过本地弱规则猜语种，单次流式请求由 AI 精准识别任意国家语言并自动决定双向方向
-  - 截图翻译默认支持**纯 AI 识图并原位盖回原图**（兼容 OpenAI / Azure / Anthropic 视觉模型），无需安装 Windows OCR 语言包，将译文精准覆盖回原文位置，支持原文/译文一键对照与贴图保存
-  - 支持划词翻译、复制即译、浮窗**增量翻译**与 AI **附加请求参数**，密钥安全存储在 Windows 凭据管理器中
+- **划词与截图翻译**
+  - 添加菜单提供智谱 GLM、微软翻译、有道词典、哔哩哔哩 Index 四项免费服务，以及 OpenAI 和 DeepSeek 两个 API 预设。支持自定义服务地址、模型和附加请求参数。
+  - 支持本地 OCR 识别后翻译，也可选用能识图的 AI 模型。盖回原图时按原文字面高度估算字号，优先利用空白和换行，字号最多缩小 10%。放不下的段落保留原文，译文在卡片中显示。
+  - 支持划词翻译、复制即译、浮窗增量翻译和原译文对照。旧版移除的服务不再参与翻译，历史记录和系统凭据保留。
 - **录屏 / 录音**
   - 区域与全屏录屏、系统音频 / 麦克风录制、顶部录制胶囊控制与快速剪辑压缩
 - **曜石石墨快捷控制台、零卡顿设置与一键自动更新**
@@ -31,7 +31,7 @@
 ## 系统要求与安装
 
 - **系统**：Windows 10 2004（Build 19041）及以上 / Windows 11（64 位 x64）
-- **安装**：下载 [JieTu-1.3.0-windows-x64-setup.exe](https://github.com/hikling/JieTu/releases/latest/download/JieTu-1.3.0-windows-x64-setup.exe) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式、应用内一键更新与干净卸载。
+- **安装**：下载 [最新发布的 Windows x64 安装程序](https://github.com/hikling/JieTu/releases/latest) 双击即可安装，默认安装至用户目录，无需管理员权限，支持开机自启、桌面快捷方式、应用内一键更新与干净卸载。
 - **技术栈**：.NET 10 Native AOT + Windows App SDK（WinUI 3）+ Win2D + Inno Setup 7（自包含运行时，无需预装 .NET 运行时）。
 
 ---
@@ -48,7 +48,7 @@ dotnet test windows/KittyTools.Tests/KittyTools.Tests.csproj -c Release
 dotnet publish windows/KittyTools/KittyTools.csproj -c Release -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 -o dist/JieTu
 
 # 打包单文件 .exe 安装程序
-ISCC /DAppVersion=1.3.0 /DArch=x64 /DSourceDir="dist\JieTu" /O"artifacts" windows\installer\JieTu.iss
+ISCC /DAppVersion=1.3.1 /DArch=x64 /DSourceDir="dist\JieTu" /O"artifacts" windows\installer\JieTu.iss
 ```
 
 ---

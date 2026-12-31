@@ -15,6 +15,7 @@ public sealed class SettingsIndexTests
     private static readonly HashSet<string> LocalKeys = new(StringComparer.Ordinal)
     {
         "RecordKeys", "RecordMicrophone", "AudioSource", "LauncherUseEverything", "ScreenshotCornerRadius",
+        "ScreenshotHoverWindow", "ScreenshotSnapEdges",
         // 便签那叠放在哪块屏（mac localKeys 里的「便签放在哪块屏」）：不同步，登记它是照 mac 的 notes.deckDisplay（PLAN-v44 复查 B9）
         "NotesDeckDisplay",
     };
@@ -104,7 +105,7 @@ public sealed class SettingsIndexTests
             SettingsIndex.ResetKeys("screenshot", SettingsIndex.Advanced));
         CollectionAssert.AreEqual(new[]
         {
-            "ScreenshotLoupe", "ScreenshotToolbarAlign", "ScreenshotFindsElements", "ScreenshotFindsWebElements", "ScreenshotKeepsColors", "CaptureFreezesPointerScreen",
+            "ScreenshotLoupe", "ScreenshotToolbarAlign", "ScreenshotHoverWindow", "ScreenshotSnapEdges", "ScreenshotFindsElements", "ScreenshotFindsWebElements", "ScreenshotKeepsColors", "CaptureFreezesPointerScreen",
             "ScreenshotShowsHint", "ScreenshotCornerRadius", "ScreenshotWindowShadow", "ScreenshotCursor", "CaptureHideDesktopIcons",
         }, SettingsIndex.ResetKeys("screenshot", "capture"));
         Assert.AreEqual(0, SettingsIndex.ResetKeys("translate", "services").Count, "服务是用户自己攒的列表");
@@ -447,11 +448,11 @@ public sealed class SettingsIndexTests
         Assert.AreEqual("关", SettingsSummary.Deck(false, "left").Text);
         // PLAN-v53，mac SettingsListTests.translateServicesValue
         var none = Array.Empty<string>();
-        Assert.AreEqual(new SettingsSummary.RowValue("智谱、DeepL"), SettingsSummary.Services(new[] { "智谱", "DeepL" }, none));
-        Assert.AreEqual(new SettingsSummary.RowValue("智谱、DeepL、有道 等 4 个"), SettingsSummary.Services(new[] { "智谱", "DeepL", "有道", "Google" }, none));
+        Assert.AreEqual(new SettingsSummary.RowValue("智谱、DeepSeek"), SettingsSummary.Services(new[] { "智谱", "DeepSeek" }, none));
+        Assert.AreEqual(new SettingsSummary.RowValue("智谱、DeepSeek、有道 等 4 个"), SettingsSummary.Services(new[] { "智谱", "DeepSeek", "有道", "OpenAI" }, none));
         Assert.AreEqual(new SettingsSummary.RowValue("一个都没开", true), SettingsSummary.Services(none, none));
-        Assert.AreEqual(new SettingsSummary.RowValue("DeepL 缺配置", true), SettingsSummary.Services(new[] { "智谱", "DeepL" }, new[] { "DeepL" }));
-        Assert.AreEqual(new SettingsSummary.RowValue("2 个服务缺配置", true), SettingsSummary.Services(new[] { "智谱", "DeepL", "Google" }, new[] { "DeepL", "Google" }));
+        Assert.AreEqual(new SettingsSummary.RowValue("DeepSeek 缺配置", true), SettingsSummary.Services(new[] { "智谱", "DeepSeek" }, new[] { "DeepSeek" }));
+        Assert.AreEqual(new SettingsSummary.RowValue("2 个服务缺配置", true), SettingsSummary.Services(new[] { "智谱", "DeepSeek", "OpenAI" }, new[] { "DeepSeek", "OpenAI" }));
         Assert.AreEqual("圆角 8 点 · 工具栏靠右", SettingsSummary.Capture(8, "right").Text);
         Assert.AreEqual("直角 · 工具栏居中", SettingsSummary.Capture(0, "center").Text);
         // 行尾的字不超过 10 个（中文）

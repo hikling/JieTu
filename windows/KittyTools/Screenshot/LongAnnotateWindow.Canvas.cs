@@ -420,12 +420,7 @@ internal sealed partial class LongAnnotateWindow
                         ImageCrop.MinimumSide * _scale);
                 break;
             case Drag.Draw when _draft is { Kind: AnnotationKind.Pen } pen:
-                // 离上一点不到 1.5 DIP 的不要
-                if (Distance(pen.Points[^1], point) >= 1.5 * _scale)
-                {
-                    _draft = pen with { Points = pen.Points.Append(point).ToArray() };
-                }
-
+                _draft = PenStroke.Append(pen, point, _scale);
                 break;
             case Drag.Draw when _draft is { } draft:
                 if (Annotation.Drawn(draft.Kind, _start, point, shift, draft.Style, fromCenter: alt) is { } next)
@@ -473,7 +468,7 @@ internal sealed partial class LongAnnotateWindow
             case Drag.Draw when _draft is { } draft:
                 _draft = null;
                 // 小到看不出来的不留；画完自动选中，工具保持
-                if (draft.IsMeaningful(_scale) && _document.Commit(_document.Items.Append(draft)))
+                if (draft.IsMeaningful(_scale) && _document.Commit(_document.Items.Append(PenStroke.Finish(draft))))
                 {
                     _document.SelectedId = draft.Id;
                 }

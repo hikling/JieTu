@@ -461,6 +461,7 @@ public sealed class L10nTests
         ("KittyTools/Recording/AudioDevices.cs", new[] { "免提" }, false, "认蓝牙耳机的麦克风（设备名里的「免提」，PLAN-v43 第 66 条）：只用来判断，不显示"),
         ("KittyTools/Recording/WasaCapture.cs", new[] { "不支持的采样位数" }, false, "异常只用来跳出，界面上说的是错误码"),
         ("KittyTools/Screenshot/LongAnnotateWindow.cs", new[] { "原来的字", "改过的字", "电话 138", "邮箱 zhang", "身份证 110" }, false, "截图自检的样例"),
+        ("KittyTools.Core/ScreenshotOverlay.cs", new[] { "国文" }, false, "中日韩正文字面的测量样本，不在界面显示"),
         ("KittyTools/Screenshot/ScreenshotTranslator.cs", new[] { "Ag国" }, false, "量字高用的字，不显示"),
         ("KittyTools/Screenshot/SelectionOverlayWindow.TranslationCard.cs", new[] { "识别元素的默认值改为关闭", "设置 › 截图 › 截图翻译时" }, false,
             "截图自检的样例"),

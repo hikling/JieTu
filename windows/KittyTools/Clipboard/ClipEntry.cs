@@ -131,3 +131,13 @@ internal sealed class ClipEntry
     public RetentionItem ToRetentionItem()
         => new(Id.ToString(), Kind, CopiedAt, ImageBytes, ClipboardStore.IsRetained(this));
 }
+
+/// <summary>只记录影响预览正文的内容。条目可原地编辑，后台 OCR 完成时也不会换 Id。</summary>
+internal readonly record struct ClipPreviewKey(
+    long Id, ClipKind Kind, string? Text, string? Files, string? Ocr, string? ImageHash,
+    int Width, int Height, string Query, double Scale, bool Dark, bool Pretty)
+{
+    public static ClipPreviewKey For(ClipEntry entry, string query, double scale, bool dark, bool pretty = false)
+        => new(entry.Id, entry.Kind, entry.Text, entry.FilePaths, entry.OcrText, entry.ImageHash,
+            entry.Width, entry.Height, query, scale, dark, pretty);
+}

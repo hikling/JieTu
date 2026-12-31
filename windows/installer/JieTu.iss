@@ -71,6 +71,14 @@ MinVersion=10.0.19041
 [Languages]
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
+[InstallDelete]
+; 升级时只清除旧版随包安装的五个专用图标。有道词典继续使用 youdao.png。
+Type: files; Name: "{app}\Resources\ServiceLogo\baidu.png"
+Type: files; Name: "{app}\Resources\ServiceLogo\deepl.png"
+Type: files; Name: "{app}\Resources\ServiceLogo\google.png"
+Type: files; Name: "{app}\Resources\ServiceLogo\tencent.png"
+Type: files; Name: "{app}\Resources\ServiceLogo\volcengine.png"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

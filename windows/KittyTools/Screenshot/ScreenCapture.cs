@@ -59,7 +59,6 @@ internal sealed class FrozenScreen
         return result;
     }
 
-    /// <summary>放大镜取色：物理像素坐标（屏内），返回 #RRGGBB。</summary>
     /// <summary>(x, y) 那个像素的颜色（夹在屏内；放大镜的色块、中心格描边按它的亮度挑黑白）。</summary>
     public (byte R, byte G, byte B) ColorAt(int x, int y)
     {
@@ -187,60 +186,6 @@ internal static unsafe partial class ScreenCapture
         return result.OrderBy(item => item.Bounds.Left).ThenBy(item => item.Bounds.Top).ToList();
     }
 
-    /// <summary>
-    /// R33 截图自检用的假冻结帧：主屏大小，深灰底上几块浅一点的「窗口」，不含任何真实的屏幕内容，
-    /// 截出来的图可以直接推到公开的 windows-shots。
-    /// </summary>
-    internal static FrozenScreen Synthetic()
-    {
-        var monitor = (IntPtr)Windows.Win32.PInvoke.MonitorFromPoint(
-            new System.Drawing.Point(0, 0), Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY).Value;
-        var (bounds, scale) = MonitorOf(monitor);
-        var width = Math.Max(800, bounds.Width);
-        var height = Math.Max(600, bounds.Height);
-        bounds = new PixelBounds(bounds.Left, bounds.Top, bounds.Left + width, bounds.Top + height);
-        var bgra = new byte[width * height * 4];
-        var blocks = new[]
-        {
-            (0.08, 0.10, 0.42, 0.55, (byte)0x3A, (byte)0x3C, (byte)0x44),
-            (0.35, 0.30, 0.40, 0.45, (byte)0xE8, (byte)0xE8, (byte)0xEC),
-            (0.62, 0.15, 0.30, 0.30, (byte)0x2F, (byte)0x6F, (byte)0xD6),
-        };
-        for (var y = 0; y < height; y++)
-        {
-            for (var x = 0; x < width; x++)
-            {
-                byte b = 0x33, g = 0x2D, r = 0x2B;
-                foreach (var (left, top, w, h, bb, gg, rr) in blocks)
-                {
-                    if (x >= left * width && x < (left + w) * width && y >= top * height && y < (top + h) * height)
-                    {
-                        (b, g, r) = (bb, gg, rr);
-                    }
-                }
-
-                var index = (y * width + x) * 4;
-                bgra[index] = b;
-                bgra[index + 1] = g;
-                bgra[index + 2] = r;
-                bgra[index + 3] = 255;
-            }
-        }
-
-        return new FrozenScreen { Index = 0, Bounds = bounds, Scale = scale, Bgra = bgra };
-    }
-
-    private static (PixelBounds Bounds, double Scale) MonitorOf(IntPtr monitor)
-    {
-        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-        GetMonitorInfo(monitor, ref info);
-        var dpiX = 96u;
-        var dpiY = 96u;
-        GetDpiForMonitor(monitor, 0, ref dpiX, ref dpiY);
-        return (new PixelBounds(info.rcMonitor.Left, info.rcMonitor.Top, info.rcMonitor.Right, info.rcMonitor.Bottom),
-            Math.Max(1.0, dpiX / 96.0));
-    }
-
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
     private static int CollectMonitor(IntPtr monitor, IntPtr hdc, RECT* clip, IntPtr data)
     {
@@ -290,10 +235,7 @@ internal static unsafe partial class ScreenCapture
 
     private sealed record CursorShot(IntPtr Handle, int X, int Y, int HotX, int HotY);
 
-    /// <summary>自检（CaptureProbe wallpaper / blink，issue #121）：换一个光栅码截一块，别的和截图走的一样；不藏我们自己的窗口。</summary>
-    internal static byte[]? CaptureForProbe(PixelBounds bounds, uint rop) => Capture(bounds, null, rop);
-
-    private static byte[]? Capture(PixelBounds bounds, CursorShot? cursor = null, uint rop = SrcCopy)
+    private static byte[]? Capture(PixelBounds bounds, CursorShot? cursor = null)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
@@ -336,7 +278,7 @@ internal static unsafe partial class ScreenCapture
             }
 
             previous = SelectObject(memoryDc, bitmap);
-            if (!BitBlt(memoryDc, 0, 0, bounds.Width, bounds.Height, screenDc, bounds.Left, bounds.Top, rop))
+            if (!BitBlt(memoryDc, 0, 0, bounds.Width, bounds.Height, screenDc, bounds.Left, bounds.Top, SrcCopy))
             {
                 return null;
             }

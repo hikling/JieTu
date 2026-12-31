@@ -527,36 +527,4 @@ internal sealed partial class SelectionOverlayWindow
         var dip = ToDip(box.Offset(_pickedSelection.X, _pickedSelection.Y));
         return new Windows.Foundation.Rect(dip.X - pad, dip.Y - pad, dip.Width + 2 * pad, dip.Height + 2 * pad);
     }
-
-    /// <summary>--ui-snapshots：不跑识字，照认出了 lines（选区里的像素）摆出选字的样子，选中第 selected 行（null = 没选）。</summary>
-    internal void ShowProbePickedText(IReadOnlyList<OcrLine> lines, int? selected)
-    {
-        StopPickingText();
-        _pickingText = true;
-        _textReady = true;
-        _pickedSelection = _session.Selection;
-        _pickedItems = _document.Items;
-        _picker.Load(lines);
-        if (selected is { } line)
-        {
-            _picker.SelectLine(line);
-        }
-
-        UpdateToolbarChrome();
-        _canvas.Invalidate();
-    }
-
-    internal void CloseProbePickedText() => StopPickingText();
-
-    /// <summary>--ui-snapshots：开识字（translate：翻译）旁边那颗 ▾ 的菜单；null 收起。没有 ▾（没装识字组件）的不开。</summary>
-    internal void ShowProbeMenu(bool? translate)
-    {
-        DismissMenu();
-        if (translate is { } wanted && (wanted ? _translateButton : _recognizeButton)?.Parent is StackPanel { Children.Count: 2 } pair)
-        {
-            PresentMenu(
-                wanted ? T("翻译的方式") : T("识字的方式"), wanted ? TranslateEntries() : RecognizeEntries(),
-                FrameOf(pair), FrameOf((FrameworkElement)pair.Children[1]));
-        }
-    }
 }

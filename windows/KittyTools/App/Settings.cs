@@ -871,7 +871,7 @@ internal sealed class TranslateServiceConfig
 {
     public string Id { get; set; } = string.Empty;
 
-    /// <summary>zhipu / google / deepl / microsoft / ai。</summary>
+    /// <summary>zhipu / microsoft / youdaoDict / bilibili / ai。</summary>
     public string Kind { get; set; } = "ai";
 
     public string Name { get; set; } = string.Empty;
@@ -887,9 +887,6 @@ internal sealed class TranslateServiceConfig
 
     /// <summary>微软翻译填了 key 时的区域。</summary>
     public string? Region { get; set; }
-
-    /// <summary>DeepL 走自建 DeepLX；null = 从没写过（同步时要和 false 区分，R32）。</summary>
-    public bool? UsesDeepLX { get; set; }
 
     /// <summary>浮窗里遇到一句外文时讲解（mac 0.10.1 issue #35，只有大模型服务有）；关着存 null（同步时不写）。</summary>
     public bool? ExplainsSentences { get; set; }

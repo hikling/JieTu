@@ -587,7 +587,7 @@ public static class SettingsIndex
         Row("translate.first", null, "第一语言", "语言", "TranslateFirstLanguage");
         Row("translate.second", null, "第二语言", "语言", "TranslateSecondLanguage");
         // 整张列表在「翻译服务 ›」里（PLAN-v53，mac 2026-12-16 拍板 4）；锚点在那张列表的组标题「已添加的服务」上
-        Row("translate.services", "services", "翻译服务", "服务,密钥,智谱,OpenAI,Anthropic,DeepL,Google,百度,有道,微软,火山,腾讯,哔哩哔哩,Index,阿里云,阿里翻译,机器翻译,AccessKey,AI,模型,附加请求参数,请求参数,温度,temperature,max_tokens");
+        Row("translate.services", "services", "翻译服务", "服务,密钥,智谱,OpenAI,DeepSeek,有道词典,微软,哔哩哔哩,Index,机器翻译,API,AI,模型,附加请求参数,请求参数,温度,temperature,max_tokens");
         Row("translate.copyToTranslate", null, "复制即译", "复制,连按两下,Ctrl+C,两次复制", "CopyTranslate", "TranslateCopyTwice");
         Row("translate.autoCopy", null, "自动复制译文", "自动复制", "TranslateAutoCopy");
         Row("translate.panelPosition", null, "浮窗位置", "位置,鼠标,跟随鼠标,屏幕上方", "TranslateWindowPosition");
@@ -619,6 +619,8 @@ public static class SettingsIndex
         Row("screenshot.editKeys", null, "截图里的快捷键…", "快捷键,改键,改按键");
         Row("screenshot.loupe", "capture", "框选时的放大镜", "放大镜,取色,色值", "ScreenshotLoupe");
         Row("screenshot.toolbar", "capture", "工具栏位置", "工具栏,靠右,居中,录制条", "ScreenshotToolbarAlign");
+        Row("screenshot.hoverWindow", "capture", "框选前自动框出指针下窗口", "悬停,整窗,手动,自动框选", "ScreenshotHoverWindow");
+        Row("screenshot.snapEdges", "capture", "边缘吸附", "截图,边缘,吸附,对齐,辅助线,虚线,参考线", "ScreenshotSnapEdges");
         Row("screenshot.elements", "capture", "悬停时识别", "元素,识别,悬停,窗口,网页,浏览器", "ScreenshotFindsElements", "ScreenshotFindsWebElements");
         Row("screenshot.keepsColors", "capture", "框选时保持屏幕原色", "原色,压暗,遮罩,取色", "ScreenshotKeepsColors");
         Row("screenshot.pointerScreen", "capture", "只冻结鼠标所在的屏幕", "冻结,屏幕,副屏,多屏,外接屏,显示器,视频", "CaptureFreezesPointerScreen");

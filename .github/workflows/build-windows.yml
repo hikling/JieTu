@@ -94,7 +94,7 @@ jobs:
           }
           Write-Host "Using ISCC: $iscc"
 
-          $version = "1.3.0"
+          $version = "1.3.1"
           $stageDir = (Resolve-Path "dist/JieTu").Path
           New-Item -ItemType Directory -Force artifacts | Out-Null
           $outDir = (Resolve-Path "artifacts").Path
@@ -111,8 +111,8 @@ jobs:
       - name: Upload Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JieTu-1.3.0-windows-x64-setup
-          path: artifacts/JieTu-1.3.0-windows-x64-setup.exe
+          name: JieTu-1.3.1-windows-x64-setup
+          path: artifacts/JieTu-1.3.1-windows-x64-setup.exe
           retention-days: 30
 
       - name: Publish Release Asset
@@ -120,33 +120,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.3.0"
-          $setup = "artifacts/JieTu-1.3.0-windows-x64-setup.exe"
+          $tag = "v1.3.1"
+          $setup = "artifacts/JieTu-1.3.1-windows-x64-setup.exe"
           $notes = @"
-          ### JieTu v1.3.0（剪贴板四样式大升级 & AI 服务精简优化版）
+          ### JieTu v1.3.1
 
-          **已安装 v1.2.0+ 的用户可直接打开「设置 › 关于 › 检查更新」一键自动覆盖升级并重启！**
+          - 截图翻译按原图字高排版，优先换行，放不下的译文可从卡片查看。
+          - 翻译添加菜单保留四项免费服务，直接列出 OpenAI 和 DeepSeek。升级后保留现有 API 配置与翻译历史。
+          - 拖选默认关闭边缘吸附和虚线，可在截图设置中单独开启。优化拖选、画笔和连续截图。
+          - 减少剪贴板滚动和预览时的重复绘制，修复分栏速览的文字更新。
 
-          **v1.3.0 核心更新：**
-          - **剪贴板全面升级为 4 套曜石石墨样式**（在「设置 › 剪贴板 › 面板样式」四宫格缩略图一键切换）：
-            1. **经典列表**：单列悬浮紧凑检索，支持选中原地展开预览
-            2. **底部卡片（全新重设计）**：砍掉旧版刺眼的 54px 彩虹粗色头与 40px 巨型图标，升级为曜石石墨极简页眉 + 圆角代码/截图内嵌画框 + 右下常驻 `Ctrl+1~9` 键帽 + 2px 高对比焦点环
-            3. **双栏网格（新增）**：悬浮 2 列 Bento 卡片矩阵（支持自由拖动位置），同屏平铺 6~8 张多行正文、代码与缩略大图，支持 `↑↓←→` 二维四向直达导航
-            4. **分栏速览（新增）**：左 43% 固定行高零跳动列表 + 右 57% 常驻全尺寸高清预览台（彻底告别上下切条目时列表忽高忽低位移，长文、语法高亮代码、高清大图及图片 OCR 识别文字在右侧一览无余）
-          - **AI 翻译服务纯净精简**：仅保留 **OpenAI** 与 **DeepSeek** 两项核心 AI 服务（仍支持自定义中转服务地址、模型与附加请求参数），彻底删除其余冗余 AI 预设、多余协议切换段与 11 张无用厂商图标资源
-          - **剪贴板虚拟化复用池与大历史秒搜优化**：底部卡片与双栏网格全部接入控件实例复用池（原地 `Bind` 重绑数据，移除同步 `GetAlphaMask` 阴影合成），并加入大历史连续快打单帧合并刷新，滑动与搜索全程零掉帧
-
-          **安装/升级方式：**
-          - 应用内一键升级：打开 JieTu「设置 › 关于 › 检查更新 → 立即下载并安装」。
-          - 手动安装：下载下方 `JieTu-1.3.0-windows-x64-setup.exe` 双击覆盖升级。
+          可在「设置 › 关于」中检查更新，或下载 JieTu-1.3.1-windows-x64-setup.exe 安装。
           "@ -replace '(?m)^          ', ''
           gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup --clobber --repo ${{ github.repository }}
-            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.3.0 (Windows x64)" --notes $notes
+            gh release edit $tag --repo ${{ github.repository }} --title "JieTu v1.3.1 (Windows x64)" --notes $notes
           } else {
             gh release create $tag $setup `
               --repo ${{ github.repository }} `
-              --title "JieTu v1.3.0 (Windows x64)" `
+              --title "JieTu v1.3.1 (Windows x64)" `
               --notes $notes
           }

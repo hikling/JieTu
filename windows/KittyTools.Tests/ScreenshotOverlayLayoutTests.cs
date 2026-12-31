@@ -106,6 +106,7 @@ public sealed class ScreenshotOverlayLayoutTests
         for (var i = 0; i < result.Spans.Count; i++)
         {
             var span = result.Spans[i];
+            Assert.IsTrue(span.Scale >= 0.9 - 1e-8, $"{label} 译文缩小过多 {span.Scale}");
             var area = span.Area;
             Assert.IsTrue(area.MinX >= -0.5 && area.MinY >= -0.5 && area.MaxX <= width + 0.5 && area.MaxY <= height + 0.5, $"{label} {area} 出了图");
             var probe = Inset(area, 0.5);
@@ -126,12 +127,12 @@ public sealed class ScreenshotOverlayLayoutTests
     [TestMethod]
     public void ShortSelectionUsesTheBlankAroundTheLine()
     {
-        // 150 %：图 1200 × 124 像素，一行字行高 40 像素，在选区竖直中间。用上空白居中排，不交给卡片
+        // 200 %：图 1200 × 124 像素，一行字行高 40 像素，在选区竖直中间。用上空白居中排，不交给卡片
         var line = Segment(Chinese, new OverlayRect(40, 42, 760, 40), 40);
         var result = Layout(new[] { line }, new[] { English }, 1200, 124, 2);
         Assert.AreEqual(0, result.Leftovers.Count);
         var span = result.Spans.Single();
-        Assert.IsTrue(span.FontSize >= 40 * ScreenshotOverlay.FontPerLineHeight * 0.75 - 0.01);
+        Assert.IsTrue(span.FontSize >= 40 * ScreenshotOverlay.FontPerLineHeight * 0.90 - 0.01);
         Assert.IsTrue(span.FontSize >= 20, "不小于 10 pt");
         Assert.IsTrue(span.Baseline + span.FontSize * 0.8 <= 124 + 0.01, "第一行的上沿不出图片顶边");
         Assert.IsTrue(span.Erase.MinX <= line.Box.MinX && span.Erase.MinY <= line.Box.MinY && span.Erase.MaxX >= line.Box.MaxX && span.Erase.MaxY >= line.Box.MaxY);
@@ -214,13 +215,28 @@ public sealed class ScreenshotOverlayLayoutTests
     }
 
     [TestMethod]
-    public void FloorOfTenPointsWinsOverThreeQuarters()
+    public void TenPointMinimumBeatsTheNinetyPercentFloorWhenSpaceIsTight()
     {
-        // 基准 22 像素（2 倍屏 11 pt），四分之三是 16.5 像素，不能小于 20 像素
+        // 基准 22 像素，90% 是 19.8。两倍屏上只能排一行，正好放得下 5 个 20 像素的字。
         var height = 22 / ScreenshotOverlay.FontPerLineHeight;
-        var result = Layout(new[] { Segment("原文", new OverlayRect(40, 400, 300, height), height) },
-            new[] { string.Concat(Enumerable.Repeat("这是一段很长的译文，得折成好几行才放得下。", 4)) }, 800, 600, 2);
+        var line = Segment("原文", new OverlayRect(2, 2, 99, height), height);
+        var result = Layout(new[] { line }, new[] { "一二三四五" }, 107, 30, 2);
         Assert.AreEqual(20, result.Spans.Single().FontSize, 0.01);
+        CollectionAssert.AreEqual(new[] { 0 }, Layout(new[] { line }, new[] { "一二三四五" }, 106, 30, 2).Leftovers);
+    }
+
+    [TestMethod]
+    public void NeverShrinksBelowNinetyPercentOrPaintsOverTheNextColumn()
+    {
+        var height = 30 / ScreenshotOverlay.FontPerLineHeight;
+        var line = Segment("原文", new OverlayRect(2, 2, 130, height), height);
+        var next = Segment("右栏", new OverlayRect(144, 2, 60, height), height);
+        var result = Layout(new[] { line, next }, new[] { "一二三四五", "好" }, 300, 38);
+        Assert.AreEqual(0.90, result.Spans.Single(span => span.Source == line.Box).Scale, 0.0001);
+        CheckInvariants(result, new[] { line, next }, 300, 38);
+        var longer = Layout(new[] { line, next }, new[] { "一二三四五六", "好" }, 300, 38);
+        CollectionAssert.AreEqual(new[] { 0 }, longer.Leftovers);
+        CheckInvariants(longer, new[] { line, next }, 300, 38);
     }
 
     [TestMethod]

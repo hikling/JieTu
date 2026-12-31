@@ -1327,23 +1327,6 @@ internal sealed partial class PinWindow : Window
         menu.Items.Add(item);
     }
 
-    /// <summary>自检用（PinTextProbe）：认过的词有几个。</summary>
-    public int ProbeWordCount => _read ? _picker.WordCount : -1;
-
-    /// <summary>自检用：认字后全选（line 为 null）或只选那一行，返回选中的字。</summary>
-    public async Task<string> ProbeSelectAsync(int? line)
-    {
-        await ReadWordsAsync();
-        SelectAll();
-        if (line is { } only)
-        {
-            _picker.SelectLine(only);
-            DrawSelection();
-        }
-
-        return _picker.SelectedText;
-    }
-
     /// <summary>拷贝选中的字（识出来的新文字，记进剪贴板历史）。</summary>
     private void CopySelected()
     {

@@ -222,8 +222,21 @@ public static class RegionMath
             return (value, null);
         }
 
-        var nearest = edges.OrderBy(edge => Math.Abs(edge - value)).First();
-        return Math.Abs(nearest - value) <= threshold ? (nearest, nearest) : (value, null);
+        // 每次拖动分别查找 X/Y 边界。距离相等时仍优先取第一条，不创建排序器或闭包。
+        var nearest = edges[0];
+        var distance = Math.Abs(nearest - value);
+        for (var i = 1; i < edges.Count && distance > 0; i++)
+        {
+            var candidate = edges[i];
+            var next = Math.Abs(candidate - value);
+            if (next < distance)
+            {
+                nearest = candidate;
+                distance = next;
+            }
+        }
+
+        return distance <= threshold ? (nearest, nearest) : (value, null);
     }
 
     /// <summary>

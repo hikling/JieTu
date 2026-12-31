@@ -51,7 +51,8 @@ internal static class ScreenshotTranslator
         IReadOnlyList<(string Source, string Translation)> Leftovers,
         string Translation,
         bool PrefersPanel = false,
-        string? DetectedLabel = null);
+        string? DetectedLabel = null,
+        IReadOnlyList<OverlaySegment>? VisionLayout = null);
 
     /// <summary>
     /// 选区（BGRA，宽 × 高）→ 贴了译文的同尺寸 BGRA 和放不下的段。pixelsPerPoint：冻结帧每 DIP 几个像素（字号下限 10 pt 按它换成像素）。
@@ -61,12 +62,13 @@ internal static class ScreenshotTranslator
     /// <param name="prefersPanel">认出来的原文要不要改走浮窗（截图页里就地翻传；浮窗上点的「盖回原图」是人选的，不传、照盖）。</param>
     public static async Task<Outcome> TranslateAsync(
         byte[] bgra, int width, int height, double pixelsPerPoint, Action<int, int> progress, CancellationToken cancellationToken,
-        bool records = true, Func<string, bool>? prefersPanel = null)
+        bool records = true, Func<string, bool>? prefersPanel = null,
+        IReadOnlyList<OverlaySegment>? previousVisionLayout = null)
     {
         // 纯 AI 识图原位覆盖：跳过本地 Windows OCR，直接由 AI 识别任意国家语言并返回每个文字块位置与译文
         if (SettingsService.Current.TranslateScreenshotAiVision && TranslateCoordinator.HasEnabledAiService)
         {
-            return await TranslateWithAiVisionAsync(bgra, width, height, pixelsPerPoint, cancellationToken, records);
+            return await TranslateWithAiVisionAsync(bgra, width, height, pixelsPerPoint, cancellationToken, records, previousVisionLayout);
         }
 
         if (!OcrService.HasEngine)
@@ -135,7 +137,8 @@ internal static class ScreenshotTranslator
     /// 纯 AI 识图原位盖图：BGRA → PNG（≤1600px）→ AI Vision JSON（语种 + 归一化块坐标 + 译文）→ 像素墨迹贴合 → Win2D 盖回原图。
     /// </summary>
     private static async Task<Outcome> TranslateWithAiVisionAsync(
-        byte[] bgra, int width, int height, double pixelsPerPoint, CancellationToken cancellationToken, bool records)
+        byte[] bgra, int width, int height, double pixelsPerPoint, CancellationToken cancellationToken, bool records,
+        IReadOnlyList<OverlaySegment>? previousVisionLayout)
     {
         var aiServices = TranslateCoordinator.ReplaceServices()
             .Where(service => service.Kind == TranslateKinds.Ai)
@@ -204,7 +207,9 @@ internal static class ScreenshotTranslator
             ClipboardService.Instance?.Store.RecordOwnText(combinedSource);
         }
 
-        var mapped = await Task.Run(() => AiOverlayProtocol.BuildSegments(result, new OverlayPixels(bgra, width, height, width * 4)), cancellationToken);
+        var leftovers = new List<(string Source, string Translation)>();
+        var mapped = await Task.Run(() => AiOverlayProtocol.BuildSegments(
+            result, new OverlayPixels(bgra, width, height, width * 4), previousVisionLayout, leftovers), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
         var segments = mapped.Select(item => item.Segment).ToList();
@@ -220,16 +225,11 @@ internal static class ScreenshotTranslator
         }
 
         byte[]? image = null;
-        var leftovers = new List<(string Source, string Translation)>();
         if (segments.Count > 0)
         {
             var (rendered, leftoverIndices) = await Task.Run(() => Render(bgra, width, height, segments, translations, pixelsPerPoint), cancellationToken);
             image = rendered;
             leftovers.AddRange(leftoverIndices.Select(index => (segments[index].Text, translations[index].Trim())));
-        }
-        else
-        {
-            leftovers.AddRange(result.Blocks.Select(block => (block.Source, block.Translation)));
         }
 
         var srcLabel = (fixedSource ?? result.Detected?.Source)?.ShortTitle() ?? result.Detected?.DisplaySourceTitle();
@@ -237,7 +237,7 @@ internal static class ScreenshotTranslator
         var detectedLabel = srcLabel is { Length: > 0 } ? $"{srcLabel} → {dstLabel}" : null;
 
         Log.Info($"screenshot.ai-overlay-done blocks={result.Blocks.Count} drew={image is not null} leftovers={leftovers.Count} lang={result.Detected?.Source?.Code() ?? result.Detected?.SourceRaw ?? "?"}->{result.Detected?.Target?.Code() ?? target.Code()}");
-        return new Outcome(image, leftovers, all, PrefersPanel: false, DetectedLabel: detectedLabel);
+        return new Outcome(image, leftovers, all, DetectedLabel: detectedLabel, VisionLayout: segments);
     }
 
     /// <summary>
@@ -437,8 +437,10 @@ internal static class ScreenshotTranslator
     {
         var device = CanvasDevice.GetSharedDevice();
         var measure = new Win2DMeasure(device);
-        var pixels = new OverlayPixels((byte[])bgra.Clone(), width, height, width * 4);
-        var (composed, leftovers) = ScreenshotOverlay.Compose(pixels, segments, translations, measure, pixelsPerPoint);
+        // 原始选区只读。涂抹目标只复制一次，不再为取色和测量另复制一整张图。
+        var original = new OverlayPixels(bgra, width, height, width * 4);
+        var pixels = original.Snapshot();
+        var (composed, leftovers) = ScreenshotOverlay.Compose(pixels, segments, translations, measure, pixelsPerPoint, original);
         leftovers = leftovers.Where(index => ScreenshotOverlay.HasTranslatableContent(segments[index].Text)).ToList();
         if (composed.Count == 0)
         {
@@ -566,40 +568,42 @@ internal static class ScreenshotTranslator
         /// <summary>正文字体的大写字高占字号的多少（「H」的墨迹顶到基线；量一次）。</summary>
         private double? _capHeight;
 
-        public int LineCount(string text, double width, double fontSize, OverlayCode? code)
-        {
-            using var layout = Layout(device, text, width, fontSize, code, 0, Black, Black);
-            return Math.Max(1, layout.LineCount);
-        }
+        // 仅在本次合成内复用数值，Win2D 排版对象随用随释放。一个候选宽度和字号只排版一次。
+        private readonly Dictionary<(string Text, double Width, double Size, OverlayCode? Code),
+            (int Lines, double Width, bool Splits)> _wraps = new();
 
-        public double Width(string text, double fontSize)
-        {
-            using var layout = Layout(device, text, 10_000, fontSize, null, 0, Black, Black);
-            return layout.LayoutBounds.Width;
-        }
+        private readonly Dictionary<(string Text, double Width, double Size, double Pitch, bool Bold),
+            (int Lines, OverlayRect Bounds, bool SplitsWord)> _ink = new();
 
-        /// <summary>最长那行的宽（DirectWrite 的宽不算行尾空格）。</summary>
-        public double Extent(string text, double width, double fontSize, OverlayCode? code)
+        private (int Lines, double Width, bool Splits) Wrap(string text, double width, double size, OverlayCode? code)
         {
-            using var layout = Layout(device, text, width, fontSize, code, 0, Black, Black);
-            return Math.Min(width, layout.LayoutBounds.Width);
-        }
-
-        /// <summary>
-        /// 折行有没有把一个拉丁词拆开（PLAN-v18 S8）：DirectWrite 一个词放不下一行时按字母断，行数照算成放得下。
-        /// 看每个断行处两边的字：都是字母 / 数字（不是汉字）就是拆了词。断行处按字符区块换行认（LineMetrics 有 bool 字段，
-        /// AOT 下 CsWinRT 封送不了这个数组）。
-        /// </summary>
-        public bool SplitsWord(string text, double width, double fontSize, OverlayCode? code)
-        {
-            if (text.Length < 2)
+            var key = (text, width, size, code);
+            if (_wraps.TryGetValue(key, out var cached))
             {
-                return false;
+                return cached;
             }
 
-            using var layout = Layout(device, text, width, fontSize, code, 0, Black, Black);
-            return SplitsWord(layout, text);
+            using var layout = Layout(device, text, width, size, code, 0, Black, Black);
+            var metrics = (Math.Max(1, layout.LineCount), layout.LayoutBounds.Width, text.Length > 1 && SplitsWord(layout, text));
+            if (_wraps.Count >= 256)
+            {
+                _wraps.Clear();
+            }
+
+            _wraps.Add(key, metrics);
+            return metrics;
         }
+
+        public int LineCount(string text, double width, double fontSize, OverlayCode? code)
+            => Wrap(text, width, fontSize, code).Lines;
+
+        public double Width(string text, double fontSize) => Wrap(text, 10_000, fontSize, null).Width;
+
+        public double Extent(string text, double width, double fontSize, OverlayCode? code)
+            => Math.Min(width, Wrap(text, width, fontSize, code).Width);
+
+        public bool SplitsWord(string text, double width, double fontSize, OverlayCode? code)
+            => Wrap(text, width, fontSize, code).Splits;
 
         /// <summary>
         /// 排好之后字形墨迹的外接框（对齐复查 R103）：等行距排版，第一行的基线在行顶下 0.8 行距（同 Layout / DrawSpan），
@@ -607,6 +611,12 @@ internal static class ScreenshotTranslator
         /// </summary>
         public (int Lines, OverlayRect Bounds, bool SplitsWord) Ink(string text, double width, double fontSize, double pitch, bool bold)
         {
+            var key = (text, width, fontSize, pitch, bold);
+            if (_ink.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
             var spacing = pitch > 0 ? pitch : Math.Max(1, fontSize) * 1.3;
             using var layout = Layout(device, text, width, fontSize, null, spacing, Black, Black, bold);
             var drawn = layout.DrawBounds;
@@ -614,7 +624,14 @@ internal static class ScreenshotTranslator
             var bounds = drawn.Width > 0 && drawn.Height > 0
                 ? new OverlayRect(drawn.X, baseline - drawn.Y - drawn.Height, drawn.Width, drawn.Height)
                 : default;
-            return (Math.Max(1, layout.LineCount), bounds, text.Length >= 2 && SplitsWord(layout, text));
+            var metrics = (Math.Max(1, layout.LineCount), bounds, text.Length >= 2 && SplitsWord(layout, text));
+            if (_ink.Count >= 128)
+            {
+                _ink.Clear();
+            }
+
+            _ink.Add(key, metrics);
+            return metrics;
         }
 
         /// <summary>Segoe UI 的大写字高（H 的墨迹顶到基线）：量一次，量出离谱的值就用 0.7。</summary>

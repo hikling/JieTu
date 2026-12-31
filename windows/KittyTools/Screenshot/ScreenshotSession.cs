@@ -57,11 +57,13 @@ internal sealed partial class ScreenshotSession
         Mode = mode;
         Screens = screens;
         Windows = windows;
-        _boxes = screens.Select(screen => (screen.Bounds.Left, screen.Bounds.Top, screen.Bounds.Right, screen.Bounds.Bottom)).ToList();
+        _boxes = screens.Select(screen => Box(screen.Bounds)).ToList();
+        _desktopBounds = ScreenSpan.Bounds(_boxes);
     }
 
     /// <summary>各块屏的全局矩形（顺序同 Screens，ScreenSpan 用；Finish 清掉 Screens 之后也不再用它）。</summary>
     private readonly List<(int Left, int Top, int Right, int Bottom)> _boxes;
+    private readonly (int Left, int Top, int Right, int Bottom) _desktopBounds;
 
     public static bool IsActive => _current is not null;
 
@@ -79,17 +81,6 @@ internal sealed partial class ScreenshotSession
             Log.Info("screenshot.displays-changed");
             session.Finish();
             NoticeHost.Show(T("截图已取消"), T("显示器变了，再截一次"), NoticeTone.Normal);
-        }
-    }
-
-    public static void AuditAccessibility()
-    {
-        if (_current is not null)
-        {
-            foreach (var overlay in _current._overlays)
-            {
-                overlay.AuditAccessibility();
-            }
         }
     }
 
@@ -191,6 +182,7 @@ internal sealed partial class ScreenshotSession
             LeavesScreensLive = SettingsService.Current.CaptureFreezesPointerScreen && screens.Count < ScreenCapture.Monitors().Count,
         };
         _current = session;
+        IdleReclaimer.Cancel();
         // issue #80：抓屏、列窗口各用了多久；每块屏的大小和缩放（露出来用了多久见 screenshot.overlay-shown）
         Log.Info($"screenshot.begin mode={mode} screens={screens.Count} capture={captured - began}ms " +
                  $"windows={Environment.TickCount64 - captured}ms " +
@@ -228,25 +220,6 @@ internal sealed partial class ScreenshotSession
     /// <summary>按下快捷键的那一刻（TickCount64；遮罩露出来时记日志用）。</summary>
     public long BeganAt { get; private init; } = Environment.TickCount64;
 
-    /// <summary>自检（ShotPerfProbe，issue #80）：用给的（合成的）冻结帧开一次截图，不抓桌面、不列窗口、不选区。用完调 FinishCurrent。</summary>
-    internal static ScreenshotSession? StartProbe(List<FrozenScreen> screens)
-    {
-        if (_current is not null)
-        {
-            return null;
-        }
-
-        ShellRuntime.Instance?.HotKeys.UnregisterAll();
-        var session = new ScreenshotSession(ScreenshotMode.Capture, screens, new List<SnapWindow>());
-        _current = session;
-        session.ShowOverlays();
-        Log.Info($"screenshot.overlays-built ms={Environment.TickCount64 - session.BeganAt}");
-        return session;
-    }
-
-    /// <summary>自检用：每块屏的遮罩（顺序同 Screens）。</summary>
-    internal IReadOnlyList<SelectionOverlayWindow> Overlays => _overlays;
-
     /// <summary>
     /// 截图历史「改标注」（PLAN-v8 第 3 批）：不分大小一律开标注窗口（LongAnnotateWindow，PLAN-v50；mac 的标注遮罩），当初的标注照原样摆上，
     /// 拷贝 / 存储 / 完成时回写同一条。以前放得进屏幕的摆进截图遮罩里改，同一件事两种样子。
@@ -276,45 +249,6 @@ internal sealed partial class ScreenshotSession
             image.Bgra, image.Width, image.Height, scale,
             item.Annotations.Select(data => ShotAnnotations.FromData(data, 0, 0, scale)).OfType<Annotation>().ToList(),
             item.Id, png, fromHistory: true);
-    }
-
-    /// <summary>
-    /// R33 截图自检：用合成的冻结帧开一次遮罩（不抓桌面、不列窗口），在主屏中间选好一块，工具栏就出来了。
-    /// frozen：用这张冻结帧（--overlay-screen-test 给一整块底板色）；不给就用合成的那张。返回那扇遮罩；用完调 FinishCurrent。
-    /// </summary>
-    internal static SelectionOverlayWindow? StartSynthetic(FrozenScreen? frozen = null)
-    {
-        if (_current is not null)
-        {
-            return null;
-        }
-
-        ShellRuntime.Instance?.HotKeys.UnregisterAll();
-        var screen = frozen ?? ScreenCapture.Synthetic();
-        var session = new ScreenshotSession(ScreenshotMode.Capture, new List<FrozenScreen> { screen }, new List<SnapWindow>());
-        _current = session;
-        session.ShowOverlays();
-        session.SetSelection(screen, new RectD(screen.Width * 0.3, screen.Height * 0.25, screen.Width * 0.4, screen.Height * 0.35));
-        return session._overlays.FirstOrDefault();
-    }
-
-    /// <summary>
-    /// PLAN-v20 E1 自检：合成的冻结帧、窗口列表只有 window（自检自己开的测试窗口），不选区——悬停识别元素那条路。用完调 FinishCurrent。
-    /// </summary>
-    internal static SelectionOverlayWindow? StartSyntheticWithWindow(SnapWindow window)
-    {
-        if (_current is not null)
-        {
-            return null;
-        }
-
-        ShellRuntime.Instance?.HotKeys.UnregisterAll();
-        ElementFinder.Reset();
-        var screen = ScreenCapture.Synthetic();
-        var session = new ScreenshotSession(ScreenshotMode.Capture, new List<FrozenScreen> { screen }, new List<SnapWindow> { window });
-        _current = session;
-        session.ShowOverlays();
-        return session._overlays.FirstOrDefault();
     }
 
     private void ShowOverlays()
@@ -357,10 +291,11 @@ internal sealed partial class ScreenshotSession
         SelectionChanged();
         // 拖框时每挪一下都会来：只重画选区改前、改后沾到的屏和改前、改后选区归的那块屏（工具栏、尺寸胶囊在它上面）。
         // 别的屏画的还是整屏压暗，不用动——三块屏时每次都全重画，拖起来卡（issue #80）。
-        var touched = ScreenSpan.Touched(before, SelectedBox(), _boxes).ToHashSet();
+        var after = SelectedBox();
         foreach (var overlay in _overlays)
         {
-            if (overlay.Screen == SelectionScreen || overlay.Screen == previousOwner || touched.Contains(Screens.IndexOf(overlay.Screen)))
+            if (overlay.Screen == SelectionScreen || overlay.Screen == previousOwner ||
+                ScreenSpan.Touches(before, after, Box(overlay.Screen.Bounds)))
             {
                 overlay.Invalidate();
             }
@@ -422,7 +357,7 @@ internal sealed partial class ScreenshotSession
     /// <summary>所有屏的外接矩形，换成 screen 的屏内坐标（跨屏拖的时候夹在它里面，X6 之外的 C2）。</summary>
     public RectD SpanBounds(FrozenScreen screen)
     {
-        var (left, top, right, bottom) = ScreenSpan.Bounds(_boxes);
+        var (left, top, right, bottom) = _desktopBounds;
         return RectD.FromLtrb(left - screen.Bounds.Left, top - screen.Bounds.Top, right - screen.Bounds.Left, bottom - screen.Bounds.Top);
     }
 
@@ -628,16 +563,15 @@ internal sealed partial class ScreenshotSession
     /// <summary>
     /// 截图调整时按 R / 点工具栏「录屏」（mac switchToRecording）：会话切成录屏，每块屏的工具栏原地换成录制条，选区不变。
     /// 切不了时返回原因（调用方提示音 + 顶部提示）：录屏功能关着、画了标注（录屏不带标注）、这会儿录不了（RecordingBlocker）。
-    /// force 只给 --ui-snapshots 用（录屏功能默认关着也能截到录制条）。
     /// </summary>
-    public string? SwitchToRecording(bool force = false)
+    public string? SwitchToRecording()
     {
         if (Mode != ScreenshotMode.Capture)
         {
             return null;
         }
 
-        if (!force && !Features.IsOn(Feature.Recording))
+        if (!Features.IsOn(Feature.Recording))
         {
             return T("录屏在 设置 › 通用 › 功能 里关着");
         }
@@ -1302,9 +1236,7 @@ internal sealed partial class ScreenshotSession
         }
 
         _overlays.Clear();
-        // 冻结帧（每块屏「宽 × 高 × 4」字节）和遮罩上的 CanvasBitmap 都在大对象堆里：
-        // 会话结束就把像素放掉、引用清空，再延后一拍做一次带大对象堆压缩的 GC
-        // （Close 之后 WinUI 还要把窗口从内部列表里放掉，紧接着 GC 收不到）。
+        // 立即解除冻结帧和原生位图的引用。收尾统一交给空闲回收，避免连拍时上一张的 GC 打断下一次框选。
         foreach (var screen in Screens)
         {
             screen.ReleasePixels();
@@ -1313,22 +1245,9 @@ internal sealed partial class ScreenshotSession
         Screens.Clear();
         Windows.Clear();
         ShellRuntime.Instance?.HotKeys.RegisterAll(SettingsService.Current);
-        ReleaseCapturedMemory();
-        // 两分钟后空闲回收：放掉遮罩的 Win2D 设备等（REVIEW R27，之前截图之后从不回收）。
         IdleReclaimer.Schedule();
         // 摄像头小窗最后收（mac：遮罩收起、结果交回之后）
         FinishCamera();
-    }
-
-    private static void ReleaseCapturedMemory()
-    {
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(500);
-            // 使用非阻塞式回收，避免在 Win10 WinUI/Win2D 原生窗口销毁期间因强阻塞压缩 GC 引发 0xc0000005 崩溃
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
-            Log.Info("screenshot.memory-released");
-        });
     }
 
     private async Task CopyRecognizedTextAsync(FrozenScreen screen, RectD selection)

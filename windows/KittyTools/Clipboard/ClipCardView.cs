@@ -44,10 +44,8 @@ internal sealed partial class ClipCardView : Grid
     private readonly Border _keyCapHost;
     private readonly TextBlock _keyCapText;
 
-    private long _boundEntryId = -1;
-    private string _boundQuery = "\0";
-    private string? _boundNote;
-    private bool _boundFavorite;
+    private ClipPreviewKey? _boundBody;
+    private (string? Path, double Scale)? _iconKey;
     private long _iconToken;
     private bool _hovered;
     private bool _selected;
@@ -276,36 +274,16 @@ internal sealed partial class ClipCardView : Grid
 
         _symbol.Glyph = SemanticGlyph(entry, form);
         _symbol.Foreground = Theme.SecondaryText();
-        _symbol.Visibility = Visibility.Visible;
-        _appImage.Visibility = Visibility.Collapsed;
-        _appImage.Source = null;
-
-        var token = ++_iconToken;
-        if (ClipIcons.HasAppIcon(entry.SourceExe))
+        if (_iconKey != (entry.SourceExe, context.Scale))
         {
-            void ShowAppIcon(ImageSource source)
-            {
-                if (_iconToken != token)
-                {
-                    return;
-                }
-
-                _appImage.Source = source;
-                _appImage.Visibility = Visibility.Visible;
-                _symbol.Visibility = Visibility.Collapsed;
-            }
-
-            if (ClipIcons.AppIcon(entry.SourceExe!, context.Scale, 20, ShowAppIcon) is { } cached)
-            {
-                ShowAppIcon(cached);
-            }
+            _iconKey = (entry.SourceExe, context.Scale);
+            UpdateSourceIcon(entry, context.Scale);
         }
 
-        // 仅当条目 ID 或搜索关键词变化时才重建正文子树，极大降低打字与滚动开销
-        if (_boundEntryId != entry.Id || _boundQuery != context.Query)
+        var key = ClipPreviewKey.For(entry, context.Query, context.Scale, dark);
+        if (_boundBody != key)
         {
-            _boundEntryId = entry.Id;
-            _boundQuery = context.Query;
+            _boundBody = key;
             _bodyHost.Children.Clear();
             _bodyHost.Children.Add(BuildBodyContent(entry, form, context, dark));
 
@@ -331,18 +309,44 @@ internal sealed partial class ClipCardView : Grid
         _footerLabel.Text = detail;
         _footerLabel.Foreground = hasNote ? Theme.SecondaryText() : Theme.TertiaryText();
 
-        _boundNote = entry.Note;
-        _boundFavorite = entry.Favorite;
         SetKeyHint(context.ShowsKeyHints);
         SetChecked(isChecked);
         SetSelected(selected, MotionCurve.Instant);
 
         AutomationProperties.SetName(
             this,
-            $"{_kindLabel.Text}，{ClipRowView.TitleText(entry)}，{(_boundNote is { Length: > 0 } n ? n : detail)}，{_whenLabel.Text}{(_boundFavorite ? "，" + T("已收藏") : string.Empty)}");
+            $"{_kindLabel.Text}，{ClipRowView.TitleText(entry)}，{(entry.Note is { Length: > 0 } n ? n : detail)}，{_whenLabel.Text}{(entry.Favorite ? "，" + T("已收藏") : string.Empty)}");
         foreach (var child in Children)
         {
             SpokenGroup.Silence(child);
+        }
+    }
+
+    private void UpdateSourceIcon(ClipEntry entry, double scale)
+    {
+        _symbol.Visibility = Visibility.Visible;
+        _appImage.Visibility = Visibility.Collapsed;
+        _appImage.Source = null;
+
+        var token = ++_iconToken;
+        if (ClipIcons.HasAppIcon(entry.SourceExe))
+        {
+            void ShowAppIcon(ImageSource source)
+            {
+                if (_iconToken != token)
+                {
+                    return;
+                }
+
+                _appImage.Source = source;
+                _appImage.Visibility = Visibility.Visible;
+                _symbol.Visibility = Visibility.Collapsed;
+            }
+
+            if (ClipIcons.AppIcon(entry.SourceExe!, scale, 20, ShowAppIcon) is { } cached)
+            {
+                ShowAppIcon(cached);
+            }
         }
     }
 

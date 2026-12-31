@@ -44,7 +44,7 @@ public sealed class ServiceBadgeTests
     {
         Assert.AreEqual(0x3D5AFEu, ServiceBadge.Color("zhipu", null, "智谱 GLM（免费）"));
         Assert.AreEqual(0xE1251Bu, ServiceBadge.Color("youdaoDict", null, "有道词典"));
-        Assert.AreEqual(0xFF6A00u, ServiceBadge.Color("aliyun", null, "阿里云翻译"));
+        Assert.AreEqual(0xE1251Bu, ServiceBadge.Color("youdaoDict", null, "有道词典"));
         Assert.AreEqual(0xD97757u, ServiceBadge.Color("ai", "anthropic", "GPT 中转"));
         Assert.AreEqual(0x0078D4u, ServiceBadge.Color("ai", "azure", "公司"));
         Assert.AreEqual(0x4F7DF3u, ServiceBadge.Color("ai", "openai", "我的 Gemini"));
@@ -60,7 +60,7 @@ public sealed class ServiceBadgeTests
     public void LogoFollowsMacServiceTile()
     {
         // 内置按种类；Azure 用微软；AI 先认地址（DeepSeek 预设的名字里没有别家关键词也认得出）、再认名字、Anthropic 协议兜底。
-        Assert.AreEqual("deepl", ServiceBadge.Logo("deepl", null, null, "DeepL"));
+        Assert.AreEqual("youdao", ServiceBadge.Logo("youdaoDict", null, null, "有道词典"));
         Assert.AreEqual("microsoft", ServiceBadge.Logo("ai", "azure", "https://x.openai.azure.com", "GPT"));
         Assert.AreEqual("deepseek", ServiceBadge.Logo("ai", "openai", "https://api.deepseek.com/v1", "AI"));
         Assert.AreEqual("openai", ServiceBadge.Logo("ai", "openai", "https://api.openai.com/v1", "OpenAI"));

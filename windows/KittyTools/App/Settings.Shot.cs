@@ -21,6 +21,9 @@ internal sealed partial class Settings
     /// <summary>框选前指针停在窗口上时自动框出整扇窗口（默认开；关闭后纯手动拖框，不自动跳框）。</summary>
     public bool ScreenshotHoverWindow { get; set; } = true;
 
+    /// <summary>手动拖框、调整边缘时吸附到屏幕与窗口边缘。默认关闭，独立于悬停选窗。</summary>
+    public bool ScreenshotSnapEdges { get; set; }
+
     /// <summary>截图历史窗口上次的位置和大小：物理像素的 x、y、宽、高（同 mac setFrameAutosaveName；这台电脑自己的）。</summary>
     public List<int>? ShotHistoryWindowBounds { get; set; }
 }

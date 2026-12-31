@@ -10,6 +10,10 @@ public static partial class L10nTable
 {
     public static (string Key, string En)[] Panels() =>
     [
+        ("复制完整译文", "Copy Full Translation"),
+        ("屏幕截图", "Screenshot"),
+        ("选择左侧条目即可在此完整预览", "Select an item on the left to preview it here."),
+        ("图片识字（OCR）", "Recognize Text (OCR)"),
         // ---- 启动器：搜索框、底栏、行
         ("搜索应用、算式；空格开头搜文件", "Search apps and math; start with a space to search files"),
         ("launcher.windowsSettings", "Windows Settings"),
@@ -326,7 +330,6 @@ public static partial class L10nTable
         ("连接中断了，请重试", "The connection was interrupted. Try again"),
         ("服务没有在监听（连接被拒绝）", "The service isn’t listening (connection refused)"),
         ("网络错误，请检查连接", "Network error. Check your connection"),
-        ("DeepLX 地址不正确", "The DeepLX address is invalid"),
         ("朗读失败", "Couldn’t Read Aloud"),
         ("系统里没有可用的语音", "No voices are available on this PC"),
         ("这台电脑没装{0}的语音，在 Windows 设置 › 时间和语言 › 语音 里添加",

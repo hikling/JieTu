@@ -1,6 +1,6 @@
 // AWS SigV4 签名（PLAN-v51，照 mac ShotUpload.SigV4；单测对着 AWS 文档公开的两组测试向量）：截图上传到 S3 兼容存储用。
 // 规范请求 → 要签的串 → 用「AWS4 + Secret」一路 HMAC-SHA256 得到的钥匙签它。全是纯函数；Secret 只在内存里，不进日志。
-// 哈希和 HMAC 用 TranslateSigning 里现成的。
+using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
 
@@ -8,6 +8,15 @@ namespace KittyTools.Core;
 
 public static class SigV4
 {
+    public static string Sha256Hex(string text) => Sha256Hex(Encoding.UTF8.GetBytes(text));
+
+    public static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private static byte[] HmacSha256(byte[] key, string message)
+        => HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(message));
+
+    public static string HmacHex(byte[] key, string message) => Convert.ToHexStringLower(HmacSha256(key, message));
+
     /// <summary>20150830T123600Z。</summary>
     public static string Timestamp(DateTimeOffset date)
         => date.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
@@ -28,7 +37,7 @@ public static class SigV4
     }
 
     public static string StringToSign(string timestamp, string scope, string canonicalRequest)
-        => string.Join('\n', "AWS4-HMAC-SHA256", timestamp, scope, TranslateSigning.Sha256Hex(canonicalRequest));
+        => string.Join('\n', "AWS4-HMAC-SHA256", timestamp, scope, Sha256Hex(canonicalRequest));
 
     /// <summary>签名：AWS4 + Secret → 日期 → 区域 → 服务 → aws4_request 一路 HMAC，最后签 stringToSign。</summary>
     public static string Signature(string secret, string day, string region, string service, string stringToSign)
@@ -36,10 +45,10 @@ public static class SigV4
         var key = Encoding.UTF8.GetBytes("AWS4" + secret);
         foreach (var part in new[] { day, region, service, "aws4_request" })
         {
-            key = TranslateSigning.HmacSha256(key, part);
+            key = HmacSha256(key, part);
         }
 
-        return TranslateSigning.HmacHex(key, stringToSign);
+        return HmacHex(key, stringToSign);
     }
 
     /// <summary>

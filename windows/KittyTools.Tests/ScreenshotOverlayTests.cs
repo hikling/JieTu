@@ -179,15 +179,15 @@ public sealed class ScreenshotOverlayTests
     }
 
     [TestMethod]
-    public void LongTranslationShrinksInsteadOfOverflowing()
+    public void LongTranslationWrapsAtOriginalSizeWhenSpaceIsAvailable()
     {
         var segment = Segment("原文", new OverlayRect(100, 400, 300, 30), 30);
         var spans = Spans(new[] { segment }, new[] { string.Concat(Enumerable.Repeat("这是一段很长的译文，得折成好几行才放得下。", 4)) }, 800, 600);
         Assert.AreEqual(1, spans.Count);
         var nominal = 30 * ScreenshotOverlay.FontPerLineHeight;
-        Assert.IsTrue(spans[0].FontSize < nominal);
-        // 最多缩到基准的四分之三，再多就借下方的空白
-        Assert.IsTrue(spans[0].FontSize >= nominal * 0.75 - 0.01);
+        Assert.AreEqual(nominal, spans[0].FontSize, 0.01);
+        Assert.IsTrue(spans[0].Area.MinY < segment.Box.MinY);
+        Assert.IsTrue(spans[0].Area.MinY >= 0 && spans[0].Area.MaxY <= 600);
         Assert.IsTrue(spans[0].Frame.MinY < segment.Box.MinY);
     }
 

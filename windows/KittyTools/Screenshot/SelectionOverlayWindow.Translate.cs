@@ -75,7 +75,8 @@ internal sealed partial class SelectionOverlayWindow
         {
             // 字号下限按点算：冻结帧每 DIP 几个像素（150 % 缩放是 1.5）
             // 翻的时候只有扫光，不写翻到第几段（mac）
-            var outcome = await ScreenshotTranslator.TranslateAsync(crop, rect.Width, rect.Height, _scale, static (_, _) => { }, cts.Token, prefersPanel: TranslateCoordinator.PrefersPanel);
+            var outcome = await ScreenshotTranslator.TranslateAsync(crop, rect.Width, rect.Height, _scale, static (_, _) => { }, cts.Token,
+                prefersPanel: TranslateCoordinator.PrefersPanel, previousVisionLayout: _untranslated.VisionLayoutFor(selection));
             if (cts.IsCancellationRequested || _screen.Bgra.Length == 0)
             {
                 return;
@@ -96,20 +97,21 @@ internal sealed partial class SelectionOverlayWindow
             }
 
             // 原来的卡片等结果回来再换（这次失败的话它和图上的译文都照旧）；新卡片挂上前先不算「在看原文」
+            var displayed = _showingOriginal || _translatedPatch is null ? crop : _translatedPatch;
             _showingOriginal = false;
             if (outcome.Image is { } patch)
             {
-                _untranslated.Remember(selection, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, crop);
+                _untranslated.Remember(selection, rect.Left, rect.Top, rect.Width, rect.Height, crop, outcome.VisionLayout);
                 _translatedPatch = patch;
                 _translatedRect = rect;
-                Paste(patch, rect);
+                Paste(patch, rect, displayed);
             }
             else
             {
                 // 这次一段都没画（全进了卡片）：图回到原图，没有可换的
                 if (_untranslated.HasTranslation)
                 {
-                    Paste(crop, rect);
+                    Paste(crop, rect, displayed);
                     _untranslated.Clear();
                 }
 
@@ -168,11 +170,11 @@ internal sealed partial class SelectionOverlayWindow
         CloseTranslationCard(restoreTranslation: false);
         if (_untranslated.OriginalFor(_session.Selection) is { } original)
         {
-            Paste(original, _translatedRect, fades: false);
+            Paste(original, _translatedRect);
             _untranslated.Clear();
             _translatedPatch = null;
-            // 位图平时等下一次画再重建；这里马上就要拿它出图
-            _bitmap = CanvasBitmap.CreateFromBytes(
+            // 设备重建后位图可能还没就绪。交给浮窗时不能等下一次绘制。
+            _bitmap ??= CanvasBitmap.CreateFromBytes(
                 _canvas, _screen.Bgra, _screen.Width, _screen.Height, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized);
         }
 
@@ -213,7 +215,10 @@ internal sealed partial class SelectionOverlayWindow
         }
 
         _translating = false;
-        _canvas.Invalidate();
+        if (!_released)
+        {
+            _canvas.Invalidate();
+        }
     }
 
     private void OnTranslateFrame(object? sender, object args) => _canvas.Invalidate();
@@ -245,24 +250,27 @@ internal sealed partial class SelectionOverlayWindow
             CloseTranslationCard(restoreTranslation: false);
         }
 
-        if (_screen.Bgra.Length == 0 || !_untranslated.RestoreIfChanged(current, _screen.Bgra, _screen.Width))
+        if (_screen.Bgra.Length == 0 || !_untranslated.RestoreIfChanged(current, _screen.Bgra, _screen.Width, out var restored))
         {
             return;
         }
 
         Log.Info("screenshot.overlay-restored");
         _translatedPatch = null;
-        FrameChanged();
+        FrameChanged(restored!, _translatedRect);
         Flash(T("选区变了，已换回原文"), 1500);
     }
 
-    /// <summary>把译文图贴回冻结帧的选区位置；冻结帧的位图、画好的标注缓存（马赛克读的是冻结帧）重建。</summary>
-    /// <param name="fades">换掉的那块原样留着淡出去（mac crossfadeImage：译文盖上去、看原文 / 换回译文）；马上要拿它出图的不淡。</param>
-    private void Paste(byte[] patch, PixelBounds rect, bool fades = true)
+    /// <summary>只上传变化的选区。淡出时直接使用已保存的上一张图，不重复裁剪冻结帧。</summary>
+    private void Paste(byte[] patch, PixelBounds rect, byte[]? before = null)
     {
-        var before = fades ? _screen.Crop(rect) : null;
-        InPlaceOriginal.Paste(_screen.Bgra, _screen.Width, patch, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
-        FrameChanged();
+        if (ReferenceEquals(before, patch))
+        {
+            return;
+        }
+
+        InPlaceOriginal.Paste(_screen.Bgra, _screen.Width, patch, rect.Left, rect.Top, rect.Width, rect.Height);
+        FrameChanged(patch, rect);
         if (before is null)
         {
             return;
@@ -304,10 +312,22 @@ internal sealed partial class SelectionOverlayWindow
         _swapped = null;
     }
 
-    private void FrameChanged()
+    private void FrameChanged(byte[] patch, PixelBounds rect)
     {
-        _bitmap?.Dispose();
-        _bitmap = null;
+        if (_bitmap is { } bitmap)
+        {
+            try
+            {
+                bitmap.SetPixelBytes(patch, rect.Left, rect.Top, rect.Width, rect.Height);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException)
+            {
+                // 屏幕或设备切换时，下一帧仍可用已更新的完整冻结帧重建位图。
+                bitmap.Dispose();
+                _bitmap = null;
+            }
+        }
+
         _swapped?.Dispose();
         _swapped = null;
         _layer?.Dispose();

@@ -4,12 +4,12 @@
 // 像素是 BGRA 各 8 位（Windows 的截图），读写时按左下原点换行号。量字宽、折行要真字体，交给调用方的 ITextMeasure
 // （App 里是 Win2D 的 CanvasTextLayout，单测里是按字数估的假的）。
 // 排版规则（mac 2026-11-06）：正文段（行高和全图正文差不到两成）统一用一个基准字号，标题、小字按自己的行高；
-// 译文行数多过原文先缩，最多缩到基准的四分之三，再多借下方的空白，借完还放不下才继续缩（宁可小也不丢字，最小 6.5）。
+// 按原图单行墨迹还原字号，先尝试自然换行和安全空白，最多缩小 10%。不足以放下的段保留原文、译文进卡片。
 // 观感：只去掉字的像素，底色、渐变、边框留着；字色取原文的；每行译文的基线落在原文一行的基线上（基线、行距从像素里量）；
 // 行内代码块跟着词走（原来的底框连字一起去掉，译文里还留着的代码词在新位置按原来的样子重画底框）；列表记号单独画。
 // 对齐复查 R103（mac PR #25：5ef55b2f、d829b1b1）：
 // - 英文正文译成中文时，识字框量到的是字面高度，按正文字体的大写字高和原文行距还原字号，先保字号、自然换行，按字形顶边对齐；
-//   代码块和别的语言照旧。
+//   其他语言有可靠的墨迹时同样按原文字形还原；行内代码保留专门的基线和底框。
 // - 翻译前先按闭合容器（纯色、带边框的块，ScreenshotRegions）和字色分段（Prepare）：标签、浅色标题不并进正文；
 //   按钮和标签按真实字形单行居中，正文从原来的左上角排、不出容器；去字和画字都留着容器的边框。
 // PLAN-v29 T2（mac 0.10.6 PR #69：876ffa2b，修正 1911e0f3 4f18e987，总纲 363936c5）：
@@ -144,6 +144,9 @@ public sealed record OverlaySegment
 
     public int LineCount { get; init; } = 1;
 
+    /// <summary>视觉模型只有整段框和估计行数，可用真实像素行修正。带有逐行词框的本地 OCR 保留其分行。</summary>
+    public bool FromVision { get; init; }
+
     /// <summary>列表项的正文列离段框左边多远（第二行起的左边界）；不是列表项或量不出来时 0。</summary>
     public double Inset { get; init; }
 
@@ -241,7 +244,7 @@ public static partial class ScreenshotOverlay
     private const double LongLine = 1_000_000;
 
     private const double BodyTolerance = 0.2;
-    private const double ShrinkFloor = 0.75;
+    private const double ShrinkFloor = 0.90;
     /// <summary>去字的范围在段框外再扩多少（行高的倍数）：盖住抗锯齿的毛边，又不抹掉紧挨着的图标（mac PR #69 从 0.3 改小）；代码块的底框另外扩。</summary>
     private const double ErasePad = 0.14;
 
@@ -734,8 +737,8 @@ public static partial class ScreenshotOverlay
 
     /// <summary>
     /// 每段用多大字号、画在哪（PLAN-v18 S7 S8，照 mac layout：96e78116 077501b7 30c71710 43931601）：只算几何，不碰像素（基线、代码块先量好
-    /// 放进 Segment）。pixelsPerPoint 是图里每点几个像素（150 % 缩放 = 1.5），字号下限按点算（最多缩到基准的 3/4、且不小于 10 pt）。
-    /// 先照原文的基线排（缩到下限、往下借空白），不行在原文基线上用满右边的空白，再不行整块居中用上下的空白；到下限也放不下的段不画、
+    /// 放进 Segment）。pixelsPerPoint 是图里每点几个像素（150 % 缩放 = 1.5），字号下限按点算（最多缩到基准的 90%、且不小于 10 pt）。
+    /// 先用原字号试原栏、右边和上下空白，再小幅缩字；到下限也放不下的段不画、
     /// 不去字，下标放进 Leftovers（图上留原文，截图页把译文放进卡片）。一行的段（标题、标签）先试原字号、还是一行。
     /// isBlank(区域, 除去的框, 原文的框)：原图里这块（除去原文那块）是不是空的——译文伸出原文的地方要先问它（Compose 按像素答；
     /// 纯几何的单测不给，当处处都空）。每个排法都查译文实际占的地方（Area）：不碰别的段的原文、不碰已经排好的段的译文。
@@ -793,13 +796,10 @@ public static partial class ScreenshotOverlay
             var gap = Math.Max(2, segment.LineHeight * 0.3);
             var margin = Math.Max(2, segment.LineHeight * 0.2);
 
-            var isBody = Math.Abs(segment.LineHeight - body) <= body * BodyTolerance;
+            var isBody = IsBody(segment, body);
             var lineHeight = isBody ? body : segment.LineHeight;
-            // 英文正文译成中文：按量出来的墨迹高度和原文的字形高度还原字号（正文统一按「Agyp」和全图正文的墨迹，别的段按自己的；
-            // mac PR #69）；别的语言、代码块照原来的排法
-            var calibrated = ReadingFontSize(
-                segment.Text, isBody ? "Agyp" : segment.Text, text, lineHeight, isBody ? bodyInk : segment.InkHeight,
-                isBody ? bodyPitch : segment.Pitch ?? EstimatedPitch(segment), segment.Code, measure);
+            // 用单行字形做标尺。正文取同级样本，不用很小的标签或行间的留白来推算字号。
+            var calibrated = ReadingFontSize(segment, text, lineHeight, isBody ? bodyInk : segment.InkHeight, isBody, measure);
             var nominal = calibrated ?? lineHeight * FontPerLineHeight;
             // 行距至少容得下放大后的中文字面：原文行距密的，两行译文不压在一起
             var pitch = Math.Max(
@@ -838,7 +838,7 @@ public static partial class ScreenshotOverlay
             double originalBaseline;
             if (calibrated is not null)
             {
-                var glyphs = measure.Ink(text, LongLine, nominal, 0, false).Bounds;
+                var glyphs = measure.Ink(text.ReplaceLineEndings(" "), LongLine, nominal, 0, false).Bounds;
                 originalBaseline = segment.LineCount == 1 ? (segment.InkMidY ?? box.MidY) - glyphs.MidY : box.MaxY - glyphs.MaxY;
             }
             else
@@ -897,9 +897,9 @@ public static partial class ScreenshotOverlay
                 return Usable(taken) ? new Placement(fitted.FontSize, fitted.Pitch, originalBaseline, frame, taken, false) : null;
             }
 
-            Placement? Blank()
+            Placement? Blank(double floor)
             {
-                if (FitInBlank(text, room, nominal, floorSize, ceiling, ground, box.MidY, segment.Code, measure) is not { } blank)
+                if (FitInBlank(text, room, nominal, floor, ceiling, ground, box.MidY, segment.Code, measure) is not { } blank)
                 {
                     return null;
                 }
@@ -911,7 +911,7 @@ public static partial class ScreenshotOverlay
             // 一行的段：原字号、还是一行，往右边的空白排得下就这么排，不先在原文那一栏里缩（mac 43931601）
             var sameSize = segment.LineCount == 1 ? Aligned(nominal, borrows: false) ?? Wide(nominal, borrows: false) : null;
             // 英译中最后在原文那块里缩（mac compactInPlace）：① 原文那一栏里缩字折行 → ② 那一栏里用上下的空白 → ③ 原文框里缩：
-            // 不问 isBlank（原文本来就长在框里，框边上一条细线、一个色点不该把它判成放不下），只避开和框不相交的段，先不许拆英文词再许。
+            // 原文框内的色点不影响排版，但超出原框的部分仍须是空白。先不许拆英文词再许。
             // 字号都不低于 floorSize（拍板 A1），再放不下照旧进卡片
             Placement? Compact()
             {
@@ -959,7 +959,8 @@ public static partial class ScreenshotOverlay
                             var blockTop = Math.Min(box.MaxY, Math.Max(lowest + block, box.MidY + block / 2));
                             var boxed = Area(Math.Min(boxWidth, measure.Extent(text, boxWidth, size, segment.Code)), blockTop - block, blockTop);
                             var inner = Inflate(boxed, -0.5);
-                            if (Inflate(bounds, 0.5).Contains(boxed) && !outside.Any(other => Intersects(other, inner)))
+                            if (Inflate(bounds, 0.5).Contains(boxed) && !outside.Any(other => Intersects(other, inner)) &&
+                                (own.Contains(boxed) || (isBlank?.Invoke(boxed, own, box) ?? true)))
                             {
                                 return new Placement(size, leading, blockTop - ascent, new OverlayRect(left, lowest, boxWidth, tall), boxed, true);
                             }
@@ -977,9 +978,15 @@ public static partial class ScreenshotOverlay
                 return InBox(false) ?? InBox(true);
             }
 
-            // 还原了字号的中文先按可用高度自然换行（可以比原文多几行），确实放不下才缩字
-            var readable = calibrated is not null ? Aligned(nominal) : null;
-            if ((sameSize ?? readable ?? Aligned(floorSize) ?? Wide(floorSize) ?? Blank() ?? Compact()) is not { } placement)
+            // 同一字号先试所有安全空间。原栏放不下时，不让较小字号抢在右侧或下方的空白之前。
+            var placement = sameSize ?? Aligned(nominal) ?? Wide(nominal) ?? Blank(nominal);
+            if (placement is null && floorSize < nominal)
+            {
+                placement = Aligned(floorSize) ?? Wide(floorSize) ?? Blank(floorSize);
+            }
+
+            placement ??= Compact();
+            if (placement is null)
             {
                 leftovers.Add(index);
                 continue;
@@ -1042,7 +1049,7 @@ public static partial class ScreenshotOverlay
     /// <summary>一个排法：字号、行距、第一行基线、正文排在哪、译文实际占的地方、是不是照原文基线排的。</summary>
     private sealed record Placement(double FontSize, double Pitch, double Baseline, OverlayRect Frame, OverlayRect Area, bool IsAligned);
 
-    /// <summary>字号最多缩到多小（mac 拍板 A1）：基准的 3/4，但不小于 10 pt；基准本来就不到 10 pt 的不缩。</summary>
+    /// <summary>字号最多缩到多小（mac 拍板 A1）：基准的 90%，但不小于 10 pt；基准本来就不到 10 pt 的不缩。</summary>
     private static double SmallestFontSize(double nominal, double pixelsPerPoint)
     {
         var minimum = MinimumPoints * Math.Max(0.01, pixelsPerPoint);
@@ -1092,7 +1099,7 @@ public static partial class ScreenshotOverlay
         }
 
         // 字号按原图量出的墨迹高度（没量到按 0.92 个行框）÷ 原文的字形高度（不小于大写字高；mac PR #69：按钮也按原文，行框的余量不再撑大字号）
-        var reference = Math.Max(measure.CapHeight(100), measure.Ink(segment.Text, LongLine, 100, 0, segment.IsHeading).Bounds.Height);
+        var reference = ReferenceHeight(segment.Text, segment.IsHeading, measure);
         if (reference <= 0)
         {
             return null;
@@ -1145,34 +1152,40 @@ public static partial class ScreenshotOverlay
         }
     }
 
-    /// <summary>
-    /// 英文正文译成中日韩文时的字号（mac readingFontSize，PR #69 起）：原图里量出的墨迹高度（没量到按行框的 95%）÷ 参考串在正文字体里的字形高度
-    /// （不小于大写字高），就是原文的字号；有墨迹时不低于它的 0.85，没有时不低于 0.88 个行框；行间至少留两成空。**不乘任何系数**：
-    /// 系统中文界面的字号就是这么来的——Segoe UI 9 pt（96 DPI 下 12 像素、150 % 时 18 像素）的界面正文翻出来和 Microsoft YaHei UI 9 pt
-    /// 一样大（mac 写的是系统字体 13 pt；原来乘的 0.92 会小一号）。代码块沿用量好的底框和基线，别的语言照旧——都返回 null。
-    /// </summary>
-    private static double? ReadingFontSize(
-        string source, string sample, string translation, double lineHeight, double? inkHeight, double? pitch, OverlayCode? code,
-        ITextMeasure measure)
+    /// <summary>一行字的墨迹高度。视觉服务有时会在原文内插入换行；整段的高度不能当作一个字的高度。</summary>
+    private static double ReferenceHeight(string sample, bool bold, ITextMeasure measure)
     {
-        static bool IsCjk(char ch) => ch is >= '\u3400' and <= '\u9FFF' or >= '\u3040' and <= '\u30FF' or >= '\uAC00' and <= '\uD7AF';
-        static bool HasCjk(string value) => value.Any(IsCjk);
+        var line = sample.ReplaceLineEndings(" ");
+        return Math.Max(measure.CapHeight(100), measure.Ink(line, LongLine, 100, 0, bold).Bounds.Height);
+    }
 
-        if (code is not null || IsCjkSource(source) || !HasCjk(translation) || !source.Any(ch => ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+    private static double? ReadingFontSize(
+        OverlaySegment segment, string translation, double lineHeight, double? inkHeight, bool isBody, ITextMeasure measure)
+    {
+        if (segment.Code is not null)
         {
             return null;
         }
 
-        // 英文里孤零零一个汉字是识字认错的笔画（「Sta 戊」= Start，见 IsCjkSource）：汉字比字母高，留在参考串里会把字号算小四分之一
-        if (sample.Count(IsCjk) == 1)
+        static bool IsCjk(char ch) => ch is >= '\u3400' and <= '\u9FFF' or >= '\u3040' and <= '\u30FF' or >= '\uAC00' and <= '\uD7AF';
+        var source = segment.Text;
+        var latin = !IsCjkSource(source) && source.Any(ch => ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z');
+        var measured = inkHeight is > 0 ? inkHeight.Value : (double?)null;
+        if (measured is null && !(latin && translation.Any(IsCjk)))
+        {
+            return null;
+        }
+
+        var sample = isBody && latin ? "Agyp" : isBody && IsCjkSource(source) ? "国文" : source;
+        if (latin && sample.Count(IsCjk) == 1)
         {
             sample = string.Concat(sample.Where(ch => !IsCjk(ch)));
         }
 
-        var reference = Math.Max(measure.CapHeight(100), measure.Ink(sample, LongLine, 100, 0, false).Bounds.Height);
-        var measured = inkHeight ?? lineHeight * 0.95;
-        var size = Math.Max(inkHeight is not null ? measured * 0.85 : lineHeight * 0.88, measured * 100 / Math.Max(1, reference));
-        return pitch is { } leading ? Math.Min(size, leading / 1.2) : size;
+        var reference = ReferenceHeight(sample, segment.IsHeading, measure);
+        var height = measured ?? lineHeight * 0.95;
+        // 基线间距只决定行距；不再将一次不可靠的行距估计当成字号上限。
+        return Math.Max(measured is not null ? height * 0.85 : lineHeight * 0.88, height * 100 / Math.Max(1, reference));
     }
 
     /// <summary>
@@ -1195,21 +1208,33 @@ public static partial class ScreenshotOverlay
     private static double? EstimatedPitch(OverlaySegment segment)
         => segment.LineCount > 1 ? (segment.Box.Height - segment.LineHeight) / (segment.LineCount - 1) : null;
 
-    /// <summary>全图正文的行高：各段行高按行数加权的中位数。纯符号的段不算。</summary>
+    private static bool BodyCandidate(OverlaySegment segment)
+        => !segment.IsControl && !segment.IsHeading && segment.Code is null && HasTranslatableContent(segment.Text);
+
+    private static bool IsBody(OverlaySegment segment, double body)
+        => BodyCandidate(segment) && Math.Abs(segment.LineHeight - body) <= body * BodyTolerance;
+
+    /// <summary>按行数加权的中位数。直接累加权重，避免为每一行分配一个元素。</summary>
     private static double BodyLineHeight(IReadOnlyList<OverlaySegment> segments)
     {
-        var heights = segments.Where(segment => HasTranslatableContent(segment.Text))
-            .SelectMany(segment => Enumerable.Repeat(segment.LineHeight, Math.Max(1, segment.LineCount)))
-            .OrderBy(value => value)
-            .ToList();
-        return heights.Count == 0 ? 0 : heights[heights.Count / 2];
+        var sorted = segments.Where(BodyCandidate).OrderBy(segment => segment.LineHeight).ToList();
+        var half = sorted.Sum(segment => (long)Math.Max(1, segment.LineCount)) / 2;
+        foreach (var segment in sorted)
+        {
+            half -= Math.Max(1, segment.LineCount);
+            if (half < 0)
+            {
+                return segment.LineHeight;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>全图正文量出来的墨迹高度：取 75% 分位（带上伸部和下伸部的整行，不被没有下伸部的短词拉低）；一个都没量到 null。</summary>
     private static double? BodyInkHeight(IReadOnlyList<OverlaySegment> segments, double body)
     {
-        var inks = segments.Where(segment => segment.InkHeight is not null && HasTranslatableContent(segment.Text) &&
-                                             Math.Abs(segment.LineHeight - body) <= body * BodyTolerance)
+        var inks = segments.Where(segment => segment.InkHeight is not null && IsBody(segment, body))
             .Select(segment => segment.InkHeight!.Value)
             .OrderBy(value => value)
             .ToList();
@@ -1218,8 +1243,7 @@ public static partial class ScreenshotOverlay
 
     private static double? BodyPitch(IReadOnlyList<OverlaySegment> segments, double body)
     {
-        var pitches = segments.Where(segment => segment.LineCount > 1 && HasTranslatableContent(segment.Text) &&
-                                                Math.Abs(segment.LineHeight - body) <= body * BodyTolerance)
+        var pitches = segments.Where(segment => segment.LineCount > 1 && IsBody(segment, body))
             .Select(segment => segment.Pitch ?? EstimatedPitch(segment))
             .Where(value => value is not null)
             .Select(value => value!.Value)
@@ -1272,19 +1296,11 @@ public static partial class ScreenshotOverlay
 
             if (size <= floor)
             {
-                break;
+                return borrows && measured.Bottom >= bottom && !measured.Splits ? (size, pitch, measured.Bottom) : null;
             }
 
-            size = Math.Max(floor, size * 0.92);
+            size = Math.Max(floor, size * 0.95);
         }
-
-        if (!borrows)
-        {
-            return null;
-        }
-
-        var borrowed = TextBottom(size);
-        return borrowed.Bottom >= bottom && !borrowed.Splits ? (size, pitch, borrowed.Bottom) : null;
     }
 
     /// <summary>
@@ -1318,7 +1334,7 @@ public static partial class ScreenshotOverlay
                 return null;
             }
 
-            size = Math.Max(floor, size * 0.92);
+            size = Math.Max(floor, size * 0.95);
         }
     }
 
@@ -1397,7 +1413,20 @@ public static partial class ScreenshotOverlay
             return segment;
         }
 
-        var rows = original.TextRows(segment.Box, segment.LineHeight);
+        var rows = original.TextRows(segment.Box, segment.FromVision ? Math.Min(segment.LineHeight, 24) : segment.LineHeight);
+        if (segment.FromVision && rows.Count > 0)
+        {
+            // 单一文字带须占住框高，多个文字带要高度相近。忽略横线、点状噪声和复杂背景产生的伪行。
+            var heights = rows.Select(row => row.Height).Order().ToArray();
+            var median = heights[heights.Length / 2];
+            var coverage = heights.Sum() / Math.Max(1, segment.Box.Height);
+            var consistent = heights[0] >= Math.Max(3, median * 0.5) && heights[^1] <= median * 1.65;
+            if (consistent && coverage >= 0.35 && (rows.Count > 1 || segment.LineCount == 1 || coverage >= 0.50))
+            {
+                segment = segment with { LineCount = rows.Count, LineHeight = median };
+            }
+        }
+
         var baselines = rows.Select(row => row.Baseline).ToList();
         double? pitch = null;
         if (baselines.Count > 1)
@@ -1430,9 +1459,17 @@ public static partial class ScreenshotOverlay
     /// </summary>
     public static (List<(OverlaySpan Span, OverlayRgb Color)> Spans, List<int> Leftovers) Compose(
         OverlayPixels image, IReadOnlyList<OverlaySegment> segments, IReadOnlyList<string> translations, ITextMeasure measure,
-        double pixelsPerPoint = 1)
+        double pixelsPerPoint = 1, OverlayPixels? original = null)
     {
-        var original = image.Snapshot();
+        if (original is null || ReferenceEquals(original.Bytes, image.Bytes))
+        {
+            original = image.Snapshot();
+        }
+        else if (original.Width != image.Width || original.Height != image.Height || original.Stride != image.Stride)
+        {
+            throw new ArgumentException("Source and destination pixel geometry must match.", nameof(original));
+        }
+
         // Prepare 分好的段已经量过、找过容器；别的（单测、直接按 Segments 分的）这里补上（对齐复查 R103，mac render）
         var measured = segments.Select(segment => segment.IsAnalyzed ? segment : Measure(segment, original)).ToList();
         if (measured.Any(segment => !segment.IsAnalyzed))

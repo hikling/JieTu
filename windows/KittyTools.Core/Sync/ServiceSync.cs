@@ -10,7 +10,7 @@ namespace KittyTools.Core.Sync;
 /// <summary>同步里的一个翻译服务（mac TranslateService 的字段；Windows 专有的设置不进来）。</summary>
 public sealed record SyncService(
     string Id, string Kind, string Name, bool Enabled, string? Model, string? BaseUrl, string? Protocol,
-    string? Region, bool? UsesDeepLX, bool? ExplainsSentences = null, string? ExtraPrompt = null);
+    string? Region, bool? LegacyEndpointFlag, bool? ExplainsSentences = null, string? ExtraPrompt = null);
 
 /// <summary>去重掉的本机自建 AI 服务：密钥从 From 搬给 To（To 在本机还没有密钥时）。</summary>
 public sealed record SyncSecretMove(string From, string To);
@@ -31,10 +31,13 @@ public static class ServiceSync
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var service in services)
         {
-            values.TryAdd(service.Id, Service(service));
+            if (!TranslateSession.IsRetired(service.Kind))
+            {
+                values.TryAdd(service.Id, Service(service));
+            }
         }
 
-        values[SyncEngine.OrderID] = SyncEngine.OrderValue(services.Select(service => service.Id));
+        values[SyncEngine.OrderID] = SyncEngine.OrderValue(values.Keys);
         return values;
     }
 
@@ -89,9 +92,9 @@ public static class ServiceSync
             Field("region", SyncValues.Quote(service.Region));
         }
 
-        if (service.UsesDeepLX is { } usesDeepLX)
+        if (service.LegacyEndpointFlag is { } legacyFlag)
         {
-            Field("usesDeepLX", usesDeepLX ? "true" : "false");
+            Field("usesDeepLX", legacyFlag ? "true" : "false");
         }
 
         return builder.Append('}').ToString();
@@ -132,7 +135,10 @@ public static class ServiceSync
         var before = new Dictionary<string, SyncService>(StringComparer.Ordinal);
         foreach (var service in current)
         {
-            before.TryAdd(service.Id, service);
+            if (!TranslateSession.IsRetired(service.Kind))
+            {
+                before.TryAdd(service.Id, service);
+            }
         }
 
         var services = new Dictionary<string, SyncService>(before, StringComparer.Ordinal);
@@ -168,7 +174,10 @@ public static class ServiceSync
                 return null;
             }
 
-            services[id] = service;
+            if (!TranslateSession.IsRetired(service.Kind))
+            {
+                services[id] = service;
+            }
         }
 
         var plan = new ServiceSyncPlan();

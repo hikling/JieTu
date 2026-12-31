@@ -27,7 +27,23 @@ public static class ScreenSpan
 
     /// <summary>选区跨了两块以上的屏（这时只能出图，不能标注、长截图、录屏，PLAN-v24 X2）。</summary>
     public static bool Spans(Box rect, IReadOnlyList<Box> screens)
-        => screens.Count(screen => Area(Intersect(rect, screen)) > 0) > 1;
+    {
+        var found = false;
+        for (var index = 0; index < screens.Count; index++)
+        {
+            if (Area(Intersect(rect, screens[index])) > 0)
+            {
+                if (found)
+                {
+                    return true;
+                }
+
+                found = true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// 拼图：每块和选区相交的屏一段——屏序号、这块屏冻结帧里的矩形（屏内坐标）、拼进图里的左上角（图内坐标，图的大小 = 选区）。
@@ -74,13 +90,16 @@ public static class ScreenSpan
     {
         for (var index = 0; index < screens.Count; index++)
         {
-            if ((before is { } old && Area(Intersect(old, screens[index])) > 0) ||
-                (after is { } now && Area(Intersect(now, screens[index])) > 0))
+            if (Touches(before, after, screens[index]))
             {
                 yield return index;
             }
         }
     }
+
+    public static bool Touches(Box? before, Box? after, Box screen)
+        => (before is { } old && Area(Intersect(old, screen)) > 0) ||
+           (after is { } now && Area(Intersect(now, screen)) > 0);
 
     private static Box Intersect(Box a, Box b)
         => (Math.Max(a.Left, b.Left), Math.Max(a.Top, b.Top), Math.Min(a.Right, b.Right), Math.Min(a.Bottom, b.Bottom));

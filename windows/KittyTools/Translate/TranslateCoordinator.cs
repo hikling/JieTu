@@ -700,9 +700,7 @@ internal sealed class TranslateCoordinator
             return;
         }
 
-        var service = store.AddBuiltin(kind);
-        service.Enabled = true;
-        store.Save();
+        var service = store.EnableBuiltin(kind);
         Log.Info($"translate.use-free kind={kind}");
         if (_request is null || _cards.Any(card => card.Service.Id == service.Id))
         {
@@ -863,27 +861,6 @@ internal sealed class TranslateCoordinator
             ?? Enumerable.Empty<TranslateServiceConfig>(),
             service => service.Id,
             CollapsedIds());
-
-    /// <summary>UI 截图自检（--ui-snapshots）：直接摆出一组卡片（不发请求）。正常入口不碰。</summary>
-    internal void ShowProbe(string source, Lang detected, Lang target, IReadOnlyList<TranslateCard> cards, bool isWord = false)
-    {
-        Cancel();
-        SourceText = source;
-        TranslatedSource = source.Trim();
-        MissedSelection = false;
-        Replace = null;
-        Notice = null;
-        Detected = detected;
-        Target = target;
-        FixedSource = null;
-        AbandonedTarget = null;
-        IsWordLookup = isWord;
-        _request = new TranslateRequest(source.Trim(), null, target, isWord);
-        _recordedPrimary = null;
-        _cards.Clear();
-        _cards.AddRange(cards);
-        Changed?.Invoke();
-    }
 
     /// <summary>去首尾空白、换行统一成 \n（输入框给的是 \r）；开着就把同一段里的换行接起来（段间空一行，同识字）。</summary>
     internal static string Preprocess(string source, bool joinLines)
@@ -1242,7 +1219,7 @@ internal sealed class TranslateCoordinator
     private static string CacheKey(TranslateServiceConfig service, TranslateRequest request)
         => TranslateCache.Key(
             ServiceSync.Service(new SyncService(service.Id, service.Kind, service.Name, service.Enabled, service.Model, service.BaseUrl,
-                service.Protocol, service.Region, service.UsesDeepLX, service.ExplainsSentences, service.ExtraPrompt))
+                service.Protocol, service.Region, null, service.ExplainsSentences, service.ExtraPrompt))
             + service.ExtraBody
             + $"|ai:{request.DetectLanguage}:{request.AutoTarget}:{request.FirstLanguage.Code()}:{request.SecondLanguage.Code()}",
             request.Text, request.From?.Code(), request.To.Code(), request.IsWord, request.Explains);

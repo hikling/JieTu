@@ -1,6 +1,42 @@
 {
   "entries": [
     {
+      "version": "1.3.1",
+      "date": "2026-12-31",
+      "summary": "截图翻译优先保留原字号，拖选默认不再吸附。翻译服务和剪贴板预览也做了精简。",
+      "summaryEn": "Screenshot translations keep the original text size where possible. Edge snapping is now optional, and clipboard previews reuse more of their layout.",
+      "items": [
+        {
+          "type": "fix",
+          "scope": "截图翻译",
+          "scopeEn": "Screenshot Translation",
+          "text": "根据原图文字的实际高度校准字号。同一选区重译时继续使用原图，优先利用空白换行。实在放不下的译文保留在卡片里，钉图提示中也可复制完整译文。",
+          "textEn": "Text size is measured from the original image, including on repeat translations. Translations wrap into available space first. Text that does not fit stays in the translation card and can be copied from the pin notification."
+        },
+        {
+          "type": "ui",
+          "scope": "翻译服务",
+          "scopeEn": "Translation Services",
+          "text": "添加菜单保留四项免费服务，并直接列出 OpenAI 和 DeepSeek。移除旧的七项密钥翻译服务，保留现有 API 配置与翻译历史。",
+          "textEn": "The Add menu keeps four free services and lists OpenAI and DeepSeek directly. Seven legacy translation providers have been removed. Existing API settings and translation history are preserved."
+        },
+        {
+          "type": "perf",
+          "scope": "截图",
+          "scopeEn": "Screenshots",
+          "text": "拖动选框时默认关闭边缘吸附和参考虚线。可在「设置 › 截图 › 框选与截取」单独开启。保留悬停选窗，减少拖动、画笔标注和连续截图时的重复计算。",
+          "textEn": "Edge snapping and dashed guides are off by default. Turn them on in Screenshot settings if needed. Hover selection remains available. Dragging, drawing, and repeated captures do less redundant work."
+        },
+        {
+          "type": "perf",
+          "scope": "剪贴板",
+          "scopeEn": "Clipboard",
+          "text": "底部卡片和双栏网格滚动时复用未变的可见内容。分栏速览会在正文或识字结果变化时刷新，减少重复加载图标和重建预览。",
+          "textEn": "The card strip and grid skip redundant updates during scrolling. Split View refreshes edited text and OCR results while reusing unchanged previews and icons."
+        }
+      ]
+    },
+    {
       "version": "1.3.0",
       "date": "2026-12-29",
       "summary": "剪贴板升级为 4 套曜石石墨面板样式（重设计底部卡片 + 新增双栏网格与分栏速览台），AI 翻译服务精简为纯净 OpenAI + DeepSeek，并落地卡片虚拟化复用池与大历史搜索合并优化。",

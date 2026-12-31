@@ -183,6 +183,8 @@ public sealed partial class ClipboardPanel : UserControl
     public void ReleaseCaches()
     {
         _prettyCache.Clear();
+        _shelf?.ReleaseIdlePool();
+        _grid?.ReleaseIdlePool();
         LinkPreviewService.ReleaseImages();
         ClipLensView.ReleaseCache();
         Store?.ReleaseSearchCache();

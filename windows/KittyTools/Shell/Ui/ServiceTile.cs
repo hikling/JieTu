@@ -21,7 +21,7 @@ internal static class ServiceTile
 {
     private static readonly HashSet<string> BundledLogos = new(StringComparer.Ordinal)
     {
-        "openai", "deepseek", "baidu", "deepl", "google", "microsoft", "tencent", "volcengine", "youdao", "zhipu",
+        "openai", "deepseek", "microsoft", "youdao", "zhipu",
     };
 
     public static string? BundledLogo(TranslateServiceConfig service)
